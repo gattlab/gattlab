@@ -16,5 +16,9 @@ overrides:
   # GHSA-68fv-2mgg-jv7q: postcss still resolves source-map-js 1.2.1.
   # Limit the override to the affected range; 1.2.2 contains the security fix.
   source-map-js@<1.2.2: ^1.2.2
-  # GHSA-g3hv-75wg-m249: transitive lint tooling still requests vulnerable minimatch.
-  minimatch@>=7.0.0 <11.0.1: 11.0.1
+  # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, GHSA-3924-r96c-gp9w: transitive lint
+  # tooling still requests vulnerable minimatch; 11.0.10 contains all three fixes.
+  minimatch@>=7.0.0 <11.0.10: ^11.0.10
+  # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f: eslint still
+  # resolves cross-spawn 7.0.x; 7.1.1 contains the Windows spawn-injection fixes.
+  cross-spawn@>=7.0.0 <7.1.1: ^7.1.1
