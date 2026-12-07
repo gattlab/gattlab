@@ -140,16 +140,21 @@ test('held GATT connection fails natively when the device disconnects', async ({
   await expect(status).toHaveText('NetworkError');
   await expect(status).toHaveAttribute('data-connected', 'false');
   await expect(status).toHaveAttribute('data-disconnects', '1');
-  await expect(held.release()).rejects.toMatchObject({
-    code: 'BLUETOOTH_CANCELLED',
-  });
+  expect(() => held.release()).toThrowError(
+    expect.objectContaining({ code: 'BLUETOOTH_CANCELLED' }),
+  );
   expect(
     peripheral
       .operations()
       .filter(({ request }) => request.type === 'connection'),
   ).toMatchObject([
     { responseSource: 'default', responseDelivery: 'succeeded' },
-    { responseSource: 'held', responseDelivery: 'failed' },
+    {
+      response: { result: 'error', error: 'remote-user-terminated-connection' },
+      responseSource: 'held',
+      responseDelivery: 'cancelled',
+      cancellationReason: 'peripheral-disconnected',
+    },
   ]);
 });
 

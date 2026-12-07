@@ -405,6 +405,408 @@ describe('CdpBluetoothBackendFactory', () => {
     ).toBe(0);
   });
 
+  it('answers unanswered operations with an error before disconnecting and before stopping', async () => {
+    const harness = await createHarness();
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    const events: string[] = [];
+    harness.backend.onEvent((event) => events.push(event.operationId));
+
+    harness.browserSession.emit(
+      'BluetoothEmulation.characteristicOperationReceived',
+      { characteristicId: 'characteristic-1', type: 'read' },
+    );
+    harness.browserSession.emit(
+      'BluetoothEmulation.descriptorOperationReceived',
+      { descriptorId: 'descriptor-1', type: 'read' },
+    );
+    expect(events).toHaveLength(2);
+    const interruptions: unknown[] = [];
+    harness.backend.holdOperation(events[0] ?? '', (interruption) =>
+      interruptions.push(interruption.response),
+    );
+
+    const before = harness.browserSession.calls.length;
+    await harness.backend.disconnect(peripheral.address);
+    const sent = harness.browserSession.calls
+      .slice(before)
+      .map((call) => [call.method, call.parameters]);
+    expect(sent.slice(0, 3)).toEqual([
+      [
+        'BluetoothEmulation.simulateCharacteristicOperationResponse',
+        { characteristicId: 'characteristic-1', type: 'read', code: 0x0e },
+      ],
+      [
+        'BluetoothEmulation.simulateDescriptorOperationResponse',
+        { descriptorId: 'descriptor-1', type: 'read', code: 0x0e },
+      ],
+      [
+        'BluetoothEmulation.simulateGATTDisconnection',
+        { address: peripheral.address },
+      ],
+    ]);
+    expect(interruptions).toEqual([
+      { error: 'unlikely-error', delivery: 'succeeded' },
+    ]);
+    expect(
+      harness.timeline
+        .snapshot()
+        .find((entry) => entry.type === 'disconnect-pending-cancellation')
+        ?.data,
+    ).toEqual({ cancelledOperations: 2, interruptedOperations: 2 });
+
+    harness.browserSession.emit('BluetoothEmulation.gattOperationReceived', {
+      address: peripheral.address,
+      type: 'connection',
+    });
+    const beforeStop = harness.browserSession.calls.length;
+    await harness.backend.stop();
+    const stopSent = harness.browserSession.calls
+      .slice(beforeStop)
+      .map((call) => call.method);
+    expect(stopSent[0]).toBe(
+      'BluetoothEmulation.simulateGATTOperationResponse',
+    );
+    expect(harness.browserSession.calls[beforeStop]?.parameters).toEqual({
+      address: peripheral.address,
+      type: 'connection',
+      code: 0x13,
+    });
+    expect(stopSent).toContain('BluetoothEmulation.disable');
+  });
+
+  it('stops before disconnecting when an interruption answer is refused, leaving that operation completable', async () => {
+    const harness = await createHarness();
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    const events: string[] = [];
+    harness.backend.onEvent((event) => events.push(event.operationId));
+    harness.browserSession.emit(
+      'BluetoothEmulation.characteristicOperationReceived',
+      { characteristicId: 'characteristic-1', type: 'read' },
+    );
+    harness.browserSession.emit(
+      'BluetoothEmulation.descriptorOperationReceived',
+      { descriptorId: 'descriptor-1', type: 'read' },
+    );
+    const [readId, descriptorId] = events;
+    if (readId === undefined || descriptorId === undefined) {
+      throw new Error('Expected two operations.');
+    }
+    const interruptions: unknown[] = [];
+    harness.backend.holdOperation(readId, (interruption) =>
+      interruptions.push(['read', interruption.response]),
+    );
+    harness.backend.holdOperation(descriptorId, (interruption) =>
+      interruptions.push(['descriptor', interruption.response]),
+    );
+    harness.browserSession.failNext(
+      'BluetoothEmulation.simulateCharacteristicOperationResponse',
+      new Error('answer refused'),
+    );
+
+    const before = harness.browserSession.calls.length;
+    await expect(
+      harness.backend.disconnect(peripheral.address),
+    ).rejects.toThrow('simulateCharacteristicOperationResponse failed');
+    // Both answers are attempted; nothing is disconnected or rebuilt.
+    expect(
+      harness.browserSession.calls.slice(before).map((call) => call.method),
+    ).toEqual([
+      'BluetoothEmulation.simulateCharacteristicOperationResponse',
+      'BluetoothEmulation.simulateDescriptorOperationResponse',
+    ]);
+    // Only the delivered answer reaches its hold observer.
+    expect(interruptions).toEqual([
+      ['descriptor', { error: 'unlikely-error', delivery: 'succeeded' }],
+    ]);
+    const timeline = harness.timeline.snapshot();
+    expect(
+      timeline
+        .filter((entry) => entry.type === 'operation-interruption-response')
+        .map((entry) => entry.status),
+    ).toEqual(['failed', 'succeeded']);
+    expect(
+      timeline.find((entry) => entry.type === 'disconnect-interruption-refused')
+        ?.data,
+    ).toEqual({ interruptedOperations: 1, refusedAnswers: 1, rounds: 1 });
+    expect(
+      timeline.some(
+        (entry) => entry.type === 'peripheral-hierarchy-rehydration',
+      ),
+    ).toBe(false);
+
+    // The refused read is still pending and can be completed by the test.
+    await harness.backend.respondToCharacteristicOperation({
+      operationId: readId,
+      type: 'read',
+      result: 'success',
+      data: new Uint8Array([3]),
+    });
+    expect(harness.browserSession.calls.at(-1)?.method).toBe(
+      'BluetoothEmulation.simulateCharacteristicOperationResponse',
+    );
+    // A later disconnection now has nothing left to answer.
+    const retry = harness.browserSession.calls.length;
+    await harness.backend.disconnect(peripheral.address);
+    expect(harness.browserSession.calls[retry]?.method).toBe(
+      'BluetoothEmulation.simulateGATTDisconnection',
+    );
+    expect(interruptions).toHaveLength(1);
+  });
+
+  it('answers an operation that arrives while disconnection answers earlier ones before disconnecting', async () => {
+    const harness = await createHarness();
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    const events: string[] = [];
+    harness.backend.onEvent((event) => events.push(event.operationId));
+    harness.browserSession.emit(
+      'BluetoothEmulation.characteristicOperationReceived',
+      { characteristicId: 'characteristic-1', type: 'read' },
+    );
+    // The first answer's acknowledgement is delayed until the application,
+    // having seen its read rejected, starts a descriptor read.
+    const firstAnswer = harness.browserSession.hold(
+      'BluetoothEmulation.simulateCharacteristicOperationResponse',
+    );
+    const before = harness.browserSession.calls.length;
+    const disconnecting = harness.backend.disconnect(peripheral.address);
+    await flushPromiseQueue();
+    harness.browserSession.emit(
+      'BluetoothEmulation.descriptorOperationReceived',
+      { descriptorId: 'descriptor-1', type: 'read' },
+    );
+    expect(events).toHaveLength(2);
+    firstAnswer.resolve({});
+    await disconnecting;
+
+    expect(
+      harness.browserSession.calls
+        .slice(before, before + 3)
+        .map((call) => [call.method, call.parameters]),
+    ).toEqual([
+      [
+        'BluetoothEmulation.simulateCharacteristicOperationResponse',
+        { characteristicId: 'characteristic-1', type: 'read', code: 0x0e },
+      ],
+      [
+        'BluetoothEmulation.simulateDescriptorOperationResponse',
+        { descriptorId: 'descriptor-1', type: 'read', code: 0x0e },
+      ],
+      [
+        'BluetoothEmulation.simulateGATTDisconnection',
+        { address: peripheral.address },
+      ],
+    ]);
+    const timeline = harness.timeline.snapshot();
+    expect(
+      timeline
+        .filter((entry) => entry.type === 'operation-cancelled')
+        .map((entry) => entry.data?.interruptionError),
+    ).toEqual(['unlikely-error', 'unlikely-error']);
+    expect(
+      timeline.find((entry) => entry.type === 'disconnect-pending-cancellation')
+        ?.data,
+    ).toEqual({ cancelledOperations: 2, interruptedOperations: 2 });
+  });
+
+  it('reports an operation that started while Chromium processed the disconnection', async () => {
+    const harness = await createHarness();
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    const events: string[] = [];
+    harness.backend.onEvent((event) => events.push(event.operationId));
+    const interruptions: unknown[] = [];
+    const disconnection = harness.browserSession.hold(
+      'BluetoothEmulation.simulateGATTDisconnection',
+    );
+    const disconnecting = harness.backend.disconnect(peripheral.address);
+    const outcome = disconnecting.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    await flushPromiseQueue();
+    // The application's next read reaches the backend before the reply.
+    harness.browserSession.emit(
+      'BluetoothEmulation.descriptorOperationReceived',
+      { descriptorId: 'descriptor-1', type: 'read' },
+    );
+    harness.backend.holdOperation(events[0] ?? '', (interruption) =>
+      interruptions.push(interruption),
+    );
+    disconnection.resolve({});
+
+    expect(await outcome).toMatchObject({
+      code: 'BLUETOOTH_CONCURRENT_OPERATION',
+      context: {
+        reason: 'operation-raced-disconnection',
+        racedOperations: 1,
+      },
+    });
+    // The lab stays consistent: the raced operation is cancelled (no answer
+    // can reach it) and the hierarchy is rebuilt.
+    expect(interruptions).toEqual([
+      {
+        reason: 'disconnection-raced',
+        cause: expect.any(BluetoothCancelledError),
+      },
+    ]);
+    const timeline = harness.timeline.snapshot();
+    expect(
+      timeline.some(
+        (entry) => entry.type === 'peripheral-hierarchy-rehydration',
+      ),
+    ).toBe(true);
+    expect(
+      timeline.find((entry) => entry.type === 'disconnect-operation-race')
+        ?.data,
+    ).toEqual({ racedOperations: 1 });
+    expect(
+      harness.browserSession.calls.filter((call) =>
+        call.method.startsWith('BluetoothEmulation.simulateDescriptor'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('gives up without disconnecting when operations keep arriving, leaving the last one pending', async () => {
+    const harness = await createHarness();
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    const events: string[] = [];
+    harness.backend.onEvent((event) => events.push(event.operationId));
+    const characteristicRead = {
+      characteristicId: 'characteristic-1',
+      type: 'read',
+    } as const;
+    const descriptorRead = {
+      descriptorId: 'descriptor-1',
+      type: 'read',
+    } as const;
+    // An application that starts its other read while each answer is still
+    // being acknowledged, alternating characteristic and descriptor.
+    const session = harness.browserSession;
+    const send = session.send.bind(session);
+    session.send = (method, parameters) => {
+      if (
+        method === 'BluetoothEmulation.simulateCharacteristicOperationResponse'
+      ) {
+        session.emit(
+          'BluetoothEmulation.descriptorOperationReceived',
+          descriptorRead,
+        );
+      } else if (
+        method === 'BluetoothEmulation.simulateDescriptorOperationResponse'
+      ) {
+        session.emit(
+          'BluetoothEmulation.characteristicOperationReceived',
+          characteristicRead,
+        );
+      }
+      return send(method, parameters);
+    };
+    session.emit(
+      'BluetoothEmulation.characteristicOperationReceived',
+      characteristicRead,
+    );
+
+    const before = session.calls.length;
+    await expect(
+      harness.backend.disconnect(peripheral.address),
+    ).rejects.toMatchObject({
+      code: 'BLUETOOTH_CONCURRENT_OPERATION',
+      context: { reason: 'operations-kept-arriving-during-disconnection' },
+    });
+    const sent = session.calls.slice(before).map((call) => call.method);
+    // Eight rounds of one answer each, and no disconnection.
+    expect(sent).toHaveLength(8);
+    expect(sent).not.toContain('BluetoothEmulation.simulateGATTDisconnection');
+    // The ninth read (a characteristic read) was never answered by the lab
+    // and can still be completed.
+    session.send = send;
+    expect(events).toHaveLength(9);
+    await harness.backend.respondToCharacteristicOperation({
+      operationId: events.at(-1) ?? '',
+      type: 'read',
+      result: 'success',
+      data: new Uint8Array([1]),
+    });
+  });
+
+  it('disconnects a peripheral whose discovery the stop interrupted before disabling emulation', async () => {
+    const harness = await createHarness();
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    harness.browserSession.emit('BluetoothEmulation.gattOperationReceived', {
+      address: peripheral.address,
+      type: 'discovery',
+    });
+    const before = harness.browserSession.calls.length;
+    await harness.backend.stop();
+    const sent = harness.browserSession.calls
+      .slice(before)
+      .map((call) => [call.method, call.parameters]);
+    expect(sent.slice(0, 3)).toEqual([
+      [
+        'BluetoothEmulation.simulateGATTOperationResponse',
+        { address: peripheral.address, type: 'discovery', code: 0x13 },
+      ],
+      [
+        'BluetoothEmulation.simulateGATTDisconnection',
+        { address: peripheral.address },
+      ],
+      ['BluetoothEmulation.disable', undefined],
+    ]);
+  });
+
+  it('bounds the interruption answers on stop when a command never settles', async () => {
+    const harness = await createHarness();
+    harness.browserSession.rejectHeldOnDetach = false;
+    const peripheral = normalizedHierarchy();
+    await harness.backend.addPeripheral(peripheral);
+    const interruptions: unknown[] = [];
+    const events: string[] = [];
+    harness.backend.onEvent((event) => events.push(event.operationId));
+    harness.browserSession.emit('BluetoothEmulation.gattOperationReceived', {
+      address: peripheral.address,
+      type: 'connection',
+    });
+    harness.backend.holdOperation(events[0] ?? '', (interruption) =>
+      interruptions.push(interruption.response),
+    );
+    const never = harness.browserSession.hold(
+      'BluetoothEmulation.simulateGATTOperationResponse',
+    );
+
+    const stopping = harness.backend.stop();
+    for (let index = 0; index < 40; index += 1) await Promise.resolve();
+    expect(harness.releaseLease).not.toHaveBeenCalled();
+    harness.time.advanceBy(20);
+    await expect(stopping).rejects.toThrow('interrupted-operation-response');
+    expect(harness.browserSession.calls.map((call) => call.method)).toContain(
+      'BluetoothEmulation.disable',
+    );
+    expect(harness.browserSession.detached).toBe(true);
+    expect(harness.releaseLease).toHaveBeenCalledOnce();
+    expect(interruptions).toEqual([
+      { error: 'remote-user-terminated-connection', delivery: 'failed' },
+    ]);
+    expect(harness.flushedSnapshots[0]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'cleanup-step',
+          status: 'timed-out',
+          data: expect.objectContaining({
+            step: 'interrupted-operation-response',
+          }),
+        }),
+      ]),
+    );
+    never.resolve({});
+    await flushPromiseQueue();
+    expect(interruptions).toHaveLength(1);
+  });
+
   it('cancels a pending peripheral operation before simulated disconnection and records a late completion', async () => {
     const harness = await createHarness();
     const peripheral = normalizedHierarchy();

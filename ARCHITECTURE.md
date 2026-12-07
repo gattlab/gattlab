@@ -67,8 +67,12 @@ operations use explicit queues and deadlines rather than arbitrary sleeps.
 - A held Playwright response enters the shared send queue when released.
   CDP exempts the held operation from its pending deadline until a response
   is requested, then applies a fresh deadline of the same length.
-- A scripted disconnect restores the GATT hierarchy before resolving, retaining
-  public handles and queues. A new chooser must open before explicit advertising.
+- A scripted disconnect first answers every unanswered operation of the
+  peripheral with an error, then disconnects and restores the GATT hierarchy
+  before resolving, retaining public handles and queues. Stop answers every
+  unanswered operation before it disables emulation. A refused answer stops a
+  disconnect before any model change. A new chooser must open before explicit
+  advertising.
 - Confirmed adapter loss and uncertain partial model mutations permanently
   invalidate the lab. The first cause survives cleanup; there is no restart or
   transparent replay. Document changes alone are not proof of adapter loss.

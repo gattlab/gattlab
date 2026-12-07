@@ -7,6 +7,7 @@ import {
   type CdpBluetoothBackendFactoryOptions,
   type CdpDevicePrompt,
   type CdpDevicePromptCandidate,
+  type CdpOperationInterruption,
   type CdpSessionLike,
 } from '../src/index.js';
 
@@ -94,6 +95,15 @@ export async function exerciseTerminalIntegration(): Promise<void> {
   });
   const held: boolean = backend.holdOperation('operation:1');
   void held;
+  backend.holdOperation(
+    'operation:2',
+    (interruption: CdpOperationInterruption) => {
+      const code: 'BLUETOOTH_CANCELLED' = interruption.cause.code;
+      const delivery: 'succeeded' | 'failed' | undefined =
+        interruption.response?.delivery;
+      void [code, delivery, interruption.reason, interruption.response?.error];
+    },
+  );
   backend.assertUsable('addPeripheral');
   await backend.checkLiveness('waitForDevicePrompt');
   await backend.withCommandBudget('setCentralState', 'cdp', (options) =>

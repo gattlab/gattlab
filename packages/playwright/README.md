@@ -127,8 +127,10 @@ await held.release(bytes([87]));
 
 Every response queue offers `queueHold()`; `releaseError()` answers with a
 named ATT or HCI failure instead. GattLab applies no deadline to a held
-operation, so settle every hold, and settle it before `sensor.disconnect()`.
-See [held responses](https://github.com/gattlab/gattlab/blob/main/docs/protocol-limitations.md#held-responses).
+operation, so settle every hold. `sensor.disconnect()` and disposal answer an
+outstanding hold with an error first, so the application rejects instead of
+waiting; the journal records it as `cancelled` and stays readable after
+disposal. See [held responses](https://github.com/gattlab/gattlab/blob/main/docs/protocol-limitations.md#held-responses).
 
 Every handle's `operations()` returns a frozen, transport-neutral snapshot
 with defensive payload copies. `operationHistoryLimit` bounds each handle

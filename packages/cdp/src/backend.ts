@@ -1,8 +1,10 @@
 import {
   BackendLifecycleController,
   BluetoothCancelledError,
+  BluetoothConcurrentOperationError,
   BluetoothTimeoutError,
   BluetoothValidationError,
+  type AttErrorName,
   type BackendBluetoothEvent,
   type BackendCallOptions,
   type BackendStartOptions,
@@ -18,6 +20,7 @@ import {
   type DescriptorOperationResponse,
   type DiagnosticValue,
   type GattOperationResponse,
+  type HciErrorName,
   type MonotonicClock,
   type NormalizedPeripheral,
   type TimelineEventInput,
@@ -42,6 +45,8 @@ import {
 import { CdpGattOperationHandler } from './gatt-operation-handler.js';
 import {
   PendingOperationRegistry,
+  type CdpOperationInterruption,
+  type InterruptedOperation,
   type OperationDeadline,
   type OperationDeadlineScheduler,
 } from './pending-operation-registry.js';
@@ -108,8 +113,11 @@ export interface CdpBluetoothBackend extends BluetoothAutomationBackend {
     timeout: BluetoothTimeoutError,
     deadlineKind?: 'application-operation' | 'prompt',
   ): Promise<never>;
-  /** Exempt one pending operation from its diagnostic deadline until a response is requested for it; sends no protocol command and returns false when the operation is no longer pending. */
-  holdOperation(operationId: string): boolean;
+  /** Exempt one pending operation from its diagnostic deadline until a response is requested for it; sends no protocol command and returns false when the operation is no longer pending. `onInterrupted` runs once if the operation is later cancelled, with the error GattLab sends for it when disconnection or stop interrupts it unanswered. */
+  holdOperation(
+    operationId: string,
+    onInterrupted?: (interruption: CdpOperationInterruption) => void,
+  ): boolean;
   /** Arm the page listener synchronously; wait with the supplied/factory prompt deadline. Stopped, concurrent or invalid-deadline calls throw before returning. */
   waitForDevicePrompt(
     options?: WaitForDevicePromptOptions,
@@ -579,21 +587,104 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
         'gatt-disconnection',
         options,
         async (scope) => {
-          const cancelledOperations =
-            this.#pendingOperations.cancelForPeripheral(
+          // Answer before disconnecting: a disconnection that reaches an
+          // unanswered operation wedges the application. Every
+          // claimed operation gets its answer attempt; if any is refused, the
+          // disconnection stops here, the refused operation stays pending and
+          // can still be completed, and nothing is disconnected or rebuilt.
+          // An application may start a new operation as soon as an answer
+          // rejects its previous one, while later answers are still being
+          // sent; each round therefore claims what arrived meanwhile. The
+          // loop ends with a synchronous check that nothing is unanswered, so
+          // the cancellation below only reaches responses already in flight.
+          let interrupted = 0;
+          for (let round = 1; ; round += 1) {
+            const claims = this.#pendingOperations.claimUnansweredForPeripheral(
               address,
               'peripheral-disconnected',
             );
+            if (claims.length === 0) break;
+            if (round > maximumInterruptionRounds) {
+              for (const claim of claims) {
+                claim.report({
+                  delivery: 'failed',
+                  reason: 'disconnection-aborted',
+                });
+              }
+              safeAppend(this.timeline, {
+                category: 'gatt',
+                type: 'disconnect-interruption-refused',
+                entity: peripheralReference(address),
+                status: 'failed',
+                data: {
+                  interruptedOperations: interrupted,
+                  refusedAnswers: 0,
+                  rounds: maximumInterruptionRounds,
+                },
+              });
+              throw new BluetoothConcurrentOperationError(
+                `Bluetooth peripheral ${address} kept starting operations while its disconnection answered them.`,
+                {
+                  context: {
+                    address,
+                    operation: 'disconnect',
+                    reason: 'operations-kept-arriving-during-disconnection',
+                    rounds: maximumInterruptionRounds,
+                  },
+                },
+              );
+            }
+            const answerFailures: unknown[] = [];
+            for (const claim of claims) {
+              const failure = await this.#answerInterrupted(
+                claim,
+                scope.sender(this.#browserTransport),
+              );
+              if (failure !== undefined) answerFailures.push(failure.cause);
+            }
+            interrupted += claims.length - answerFailures.length;
+            if (answerFailures.length > 0) {
+              safeAppend(this.timeline, {
+                category: 'gatt',
+                type: 'disconnect-interruption-refused',
+                entity: peripheralReference(address),
+                status: 'failed',
+                data: {
+                  interruptedOperations: interrupted,
+                  refusedAnswers: answerFailures.length,
+                  rounds: round,
+                },
+              });
+              throw answerFailures[0];
+            }
+          }
+          const cancelled = this.#pendingOperations.cancelForPeripheral(
+            address,
+            'peripheral-disconnected',
+          );
           safeAppend(this.timeline, {
             category: 'gatt',
             type: 'disconnect-pending-cancellation',
             entity: peripheralReference(address),
             status: 'succeeded',
-            data: { cancelledOperations },
+            data: {
+              cancelledOperations: interrupted + cancelled,
+              interruptedOperations: interrupted,
+            },
           });
           await this.#gattHandler.disconnect(
             address,
             scope.sender(this.#browserTransport),
+          );
+          // Chromium delivers operation events on the browser session before
+          // the reply to a command it processes later, so anything live for
+          // the address now started while the disconnection was in flight.
+          // Chromium leaves such an operation unsettled and rejects any later
+          // answer; it cannot be rescued, only
+          // reported.
+          const raced = this.#pendingOperations.cancelForPeripheral(
+            address,
+            'disconnection-raced',
           );
           await this.#entities.rehydrateAfterDisconnection(
             address,
@@ -606,6 +697,26 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
             status: 'succeeded',
             data: { source: 'scripted-disconnection' },
           });
+          if (raced > 0) {
+            safeAppend(this.timeline, {
+              category: 'gatt',
+              type: 'disconnect-operation-race',
+              entity: peripheralReference(address),
+              status: 'failed',
+              data: { racedOperations: raced },
+            });
+            throw new BluetoothConcurrentOperationError(
+              `Bluetooth peripheral ${address} started ${String(raced)} operation(s) while Chromium processed its disconnection; Chromium leaves them unsettled and delivers no gattserverdisconnected.`,
+              {
+                context: {
+                  address,
+                  operation: 'disconnect',
+                  reason: 'operation-raced-disconnection',
+                  racedOperations: raced,
+                },
+              },
+            );
+          }
         },
         { address },
         address,
@@ -636,10 +747,167 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
    * is requested for it. Sends no protocol command. Returns false when the
    * operation is no longer pending.
    */
-  holdOperation(operationId: string): boolean {
+  holdOperation(
+    operationId: string,
+    onInterrupted?: (interruption: CdpOperationInterruption) => void,
+  ): boolean {
     this.#lab.assertUsable('holdOperation');
     this.#lifecycle.assertStarted('holdOperation');
-    return this.#pendingOperations.hold(operationId);
+    return this.#pendingOperations.hold(operationId, onInterrupted);
+  }
+
+  /**
+   * Send the interruption error for one unanswered operation and report the
+   * transport outcome to the registry, which only then tells the hold
+   * observer. Chromium leaves the application promise unsettled if a
+   * disconnection or emulation stop reaches an unanswered operation.
+   * Returns the failure, if any, without throwing.
+   */
+  async #answerInterrupted(
+    interrupted: InterruptedOperation,
+    transport: Pick<CdpTransport<'browser'>, 'send'>,
+  ): Promise<{ readonly cause: unknown } | undefined> {
+    const { event, error } = interrupted;
+    let failure: { readonly cause: unknown } | undefined;
+    try {
+      let sent: boolean;
+      switch (event.kind) {
+        case 'gatt-operation':
+          await this.#gattHandler.answerInterrupted(
+            event,
+            error as HciErrorName,
+            transport,
+          );
+          sent = true;
+          break;
+        case 'characteristic-operation':
+          sent = await this.#characteristicHandler.answerInterrupted(
+            event,
+            error as AttErrorName,
+            transport,
+          );
+          break;
+        case 'descriptor-operation':
+          sent = await this.#descriptorHandler.answerInterrupted(
+            event,
+            error as AttErrorName,
+            transport,
+          );
+          break;
+      }
+      if (!sent) {
+        failure = {
+          cause: new BluetoothValidationError(
+            'Interrupted Bluetooth operation targets a removed entity.',
+            {
+              context: {
+                operation: 'interrupted-operation-response',
+                reason: 'interrupted-operation-entity-removed',
+              },
+            },
+          ),
+        };
+      }
+    } catch (cause) {
+      failure = { cause };
+    }
+    interrupted.report(
+      failure === undefined
+        ? { delivery: 'succeeded' }
+        : { delivery: 'failed', reason: operationFailureReason(failure.cause) },
+    );
+    return failure;
+  }
+
+  /**
+   * Teardown phase for unanswered operations, bounded as a whole by the
+   * teardown deadline: a command that never settles must not keep emulation,
+   * sessions and the process lease alive. A peripheral whose discovery was
+   * interrupted is also disconnected, because Chromium settles an unsuccessful
+   * discovery only on disconnection and emulation disable does not deliver it.
+   */
+  async #answerInterruptionsForStop(
+    unanswered: readonly InterruptedOperation[],
+    failures: CleanupFailure[],
+  ): Promise<void> {
+    if (unanswered.length === 0) return;
+    let expired = false;
+    // A call, not a narrowed local: the deadline flips it across awaits.
+    const isExpired = (): boolean => expired;
+    const remaining = new Set(unanswered);
+    const phase = (async () => {
+      const discoveries = new Set<BluetoothAddress>();
+      for (const interrupted of unanswered) {
+        if (isExpired()) return;
+        const failure = await this.#answerInterrupted(
+          interrupted,
+          this.#browserTransport,
+        );
+        remaining.delete(interrupted);
+        if (isExpired()) return;
+        if (failure !== undefined) {
+          recordCleanupFailure(
+            failures,
+            this.timeline,
+            'interrupted-operation-response',
+            failure.cause,
+          );
+        } else if (
+          interrupted.event.kind === 'gatt-operation' &&
+          interrupted.event.type === 'discovery'
+        ) {
+          discoveries.add(interrupted.event.peripheral.address);
+        }
+      }
+      for (const address of discoveries) {
+        if (isExpired()) return;
+        await attemptCleanup(
+          failures,
+          this.timeline,
+          'interrupted-discovery-disconnection',
+          () => this.#gattHandler.disconnect(address, this.#browserTransport),
+        );
+      }
+    })();
+    let settled: boolean;
+    try {
+      settled = await settleWithinDeadline(
+        phase,
+        this.#deadlineScheduler,
+        this.#teardownDeadlineMs,
+      );
+    } catch (cause) {
+      recordCleanupFailure(
+        failures,
+        this.timeline,
+        'interrupted-operation-response',
+        cause,
+      );
+      return;
+    }
+    if (settled) return;
+    expired = true;
+    // The command still in flight settles or rejects on session detach.
+    phase.catch(() => undefined);
+    for (const interrupted of remaining) {
+      interrupted.report({ delivery: 'failed', reason: 'timed-out' });
+    }
+    recordCleanupFailure(
+      failures,
+      this.timeline,
+      'interrupted-operation-response',
+      new BluetoothTimeoutError(
+        `Interrupted Bluetooth operations were not answered within ${String(this.#teardownDeadlineMs)} ms.`,
+        {
+          context: {
+            deadlineMs: this.#teardownDeadlineMs,
+            operation: 'backend-stop',
+            reason: 'interrupted-operation-response-timeout',
+          },
+        },
+      ),
+      'timed-out',
+    );
   }
 
   respondToCharacteristicOperation(
@@ -879,8 +1147,8 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
       status: 'requested',
     });
 
-    const cancelledOperations =
-      this.#pendingOperations.cancelAll('backend-stopping');
+    const { cancelled: cancelledOperations, unanswered } =
+      this.#pendingOperations.interruptAll('backend-stopping');
     this.#promptController.dispose('backend-stopping');
     for (const unsubscribe of this.#handlerUnsubscribers.splice(0)) {
       try {
@@ -900,6 +1168,10 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
       status: 'cancelled',
       data: { cancelledOperations },
     });
+
+    // Answer unanswered operations before disabling emulation, so that an
+    // application still running past the lab does not wait forever.
+    await this.#answerInterruptionsForStop(unanswered, failures);
 
     await attemptCleanup(failures, this.timeline, 'DeviceAccess.disable', () =>
       this.#pageTransport.send('DeviceAccess.disable'),
@@ -1190,6 +1462,12 @@ function safeAppend(
 function peripheralReference(address: BluetoothAddress) {
   return Object.freeze({ kind: 'peripheral' as const, address });
 }
+
+/**
+ * Rounds of interruption answers one disconnection sends before it gives up
+ * on an application that keeps starting operations.
+ */
+const maximumInterruptionRounds = 8;
 
 function operationFailureReason(cause: unknown): string {
   if (cause instanceof BluetoothCancelledError) return 'cancelled';

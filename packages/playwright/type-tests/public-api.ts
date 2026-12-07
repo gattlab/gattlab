@@ -112,6 +112,12 @@ export async function exerciseHeldResponses(
   void write.releaseError('connection-timeout');
   // @ts-expect-error Only a held read carries response bytes.
   void write.release(bytes([1]));
+  for (const record of level.operations()) {
+    const delivery: 'succeeded' | 'failed' | 'cancelled' =
+      record.responseDelivery;
+    const reason: string | undefined = record.cancellationReason;
+    void [delivery, reason];
+  }
 }
 
 test('internal fixture is hidden', ({
