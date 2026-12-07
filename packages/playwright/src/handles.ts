@@ -1,7 +1,6 @@
 import {
   attErrorNames,
   BluetoothBackendStoppedError,
-  BluetoothCancelledError,
   BluetoothPeripheralAlreadyRegisteredError,
   BluetoothTimeoutError,
   BluetoothValidationError,
@@ -33,28 +32,47 @@ import {
 
 import type { CdpBluetoothBackend, CdpLabInvalidation } from '@gattlab/cdp';
 
-export type OperationResponseSource = 'queued' | 'default';
+export type OperationResponseSource = 'queued' | 'default' | 'held';
 export type OperationResponseDelivery = 'succeeded' | 'failed';
+
+/**
+ * One queued response that holds the matching operation unanswered until the
+ * test settles it. GattLab applies no deadline to a held operation; settle
+ * every hold before the test ends.
+ */
+export interface HeldResponse {
+  /** Wait within `operationTimeoutMs` until the matching operation is held. */
+  waitForRequest(): Promise<void>;
+}
+
+export interface HeldGattResponse extends HeldResponse {
+  /** Answer the held connection or discovery with success. */
+  release(): Promise<void>;
+  /** Answer the held connection or discovery with a named HCI failure. */
+  releaseError(error: HciErrorName): Promise<void>;
+}
+
+export interface HeldReadResponse extends HeldResponse {
+  /** Answer the held read with copied `data`, or the default value if omitted. */
+  release(data?: ByteSource): Promise<void>;
+  /** Answer the held read with a named ATT failure. */
+  releaseError(error: AttErrorName): Promise<void>;
+}
+
+export interface HeldAttributeResponse extends HeldResponse {
+  /** Answer the held write, subscription or unsubscription with success. */
+  release(): Promise<void>;
+  /** Answer the held operation with a named ATT failure. */
+  releaseError(error: AttErrorName): Promise<void>;
+}
 
 export interface GattResponseQueue {
   /** Queue one successful response for the next matching operation. */
   queueSuccess(): void;
   /** Queue one named HCI failure for the next matching operation. */
   queueError(error: HciErrorName): void;
-}
-
-export interface ConnectionResponseQueue extends GattResponseQueue {
-  /** Hold the response to one connection request in FIFO order. */
-  holdNext(): HeldConnection;
-}
-
-export interface HeldConnection {
-  /** Wait for the matching request without changing the queue on timeout. */
-  waitForRequest(): Promise<void>;
-  /** Release the successful response after the request arrives. */
-  resume(): Promise<void>;
-  /** Remove this hold if a request has not claimed it yet. */
-  cancel(): boolean;
+  /** Hold the next matching operation until the returned handle settles it. */
+  queueHold(): HeldGattResponse;
 }
 
 export interface ReadResponseQueue {
@@ -62,6 +80,8 @@ export interface ReadResponseQueue {
   queue(data: ByteSource): void;
   /** Queue one named ATT failure for the next matching read. */
   queueError(error: AttErrorName): void;
+  /** Hold the next matching read until the returned handle settles it. */
+  queueHold(): HeldReadResponse;
 }
 
 export interface AttributeResponseQueue {
@@ -69,6 +89,8 @@ export interface AttributeResponseQueue {
   queueSuccess(): void;
   /** Queue one named ATT failure for the next matching operation. */
   queueError(error: AttErrorName): void;
+  /** Hold the next matching operation until the returned handle settles it. */
+  queueHold(): HeldAttributeResponse;
 }
 
 export type PeripheralOperationRequest = Readonly<{
@@ -196,7 +218,7 @@ export interface CharacteristicHandle {
 export interface PeripheralHandle {
   readonly address: BluetoothAddress;
   readonly name: string;
-  readonly connection: ConnectionResponseQueue;
+  readonly connection: GattResponseQueue;
   readonly discovery: GattResponseQueue;
   /** Send the separately defined advertisement scan data. */
   advertise(): Promise<void>;
@@ -218,7 +240,7 @@ export interface BluetoothHandleBackend extends Pick<
   | 'withCommandBudget'
   | 'checkLiveness'
   | 'diagnoseTimeout'
-  | 'onGattOperationInterrupted'
+  | 'holdOperation'
 > {
   addPeripheral(
     peripheral: NormalizedPeripheral,
@@ -292,29 +314,210 @@ type PreparedOperation = ((
   assertCommit: () => void,
 ) => Promise<void>) & { abort(): void };
 
-class ResponseQueue<T> {
-  readonly #responses: T[] = [];
+type HeldSelection<T> = Readonly<{
+  hold: HeldResponseSlot<T>;
+  defaultResponse: () => T;
+}>;
+
+/** @internal Exported for retention tests only; not re-exported. */
+export class ResponseQueue<T> {
+  readonly #responses: (T | HeldResponseSlot<T>)[] = [];
+  readonly #holds = new Set<HeldResponseSlot<T>>();
 
   push(response: T): void {
     this.#responses.push(response);
   }
 
-  remove(response: T): boolean {
-    const index = this.#responses.indexOf(response);
-    if (index < 0) return false;
-    this.#responses.splice(index, 1);
-    return true;
+  pushHold(slot: HeldResponseSlot<T>): void {
+    this.#responses.push(slot);
+    this.#holds.add(slot);
+    // A settled or cancelled hold no longer needs disposal; dropping it here
+    // keeps long series bounded instead of retaining every hold until dispose.
+    slot.onFinished(() => this.#holds.delete(slot));
   }
 
-  clear(): void {
+  dispose(cause: unknown): void {
     this.#responses.length = 0;
+    for (const slot of this.#holds) slot.dispose(cause);
+    this.#holds.clear();
   }
 
-  select(defaultResponse: () => T): SelectedResponse<T> {
+  select(defaultResponse: () => T): SelectedResponse<T> | HeldSelection<T> {
     const queued = this.#responses.shift();
-    return queued === undefined
-      ? { response: defaultResponse(), source: 'default' }
-      : { response: queued, source: 'queued' };
+    if (queued === undefined) {
+      return { response: defaultResponse(), source: 'default' };
+    }
+    if (queued instanceof HeldResponseSlot) {
+      return { hold: queued, defaultResponse };
+    }
+    return { response: queued, source: 'queued' };
+  }
+}
+
+interface HeldOperation<T> {
+  readonly backend: BluetoothHandleBackend;
+  readonly operation: string;
+  readonly build: (response: T) => PreparedOperation;
+  readonly defaultResponse: () => T;
+}
+
+/**
+ * One `queueHold()` entry. It is `queued` until its operation arrives,
+ * `held` while the operation waits unanswered, then `settling`/`settled` once
+ * the test settles it, or `cancelled` when the hold cannot take effect or the
+ * handle is disposed. Settlement reuses the ordinary delivery path.
+ *
+ * @internal Exported for retention tests only; not re-exported.
+ */
+export class HeldResponseSlot<T> {
+  readonly #owner: HandleOwner;
+  readonly #label: string;
+  readonly #requests: WaitGroup<void>;
+  #state: 'queued' | 'held' | 'settling' | 'settled' | 'cancelled' = 'queued';
+  #held: HeldOperation<T> | undefined;
+  #cancellation: unknown;
+  #finished: (() => void) | undefined;
+
+  constructor(owner: HandleOwner, label: string) {
+    this.#owner = owner;
+    this.#label = label;
+    this.#requests = new WaitGroup<void>(
+      owner.holdOptions.scheduler,
+      () => undefined,
+    );
+  }
+
+  onFinished(callback: () => void): void {
+    this.#finished = callback;
+  }
+
+  attach(
+    backend: BluetoothHandleBackend,
+    operationId: string,
+    held: Omit<HeldOperation<T>, 'backend'>,
+  ): void {
+    if (this.#state !== 'queued') return;
+    let accepted: boolean;
+    try {
+      accepted = backend.holdOperation(operationId);
+    } catch (cause) {
+      this.#cancel(cause);
+      return;
+    }
+    if (!accepted) {
+      this.#cancel(
+        new BluetoothValidationError(
+          'Held Bluetooth operation was no longer pending.',
+          {
+            context: {
+              reason: 'held-operation-not-pending',
+              heldOperation: this.#label,
+            },
+          },
+        ),
+      );
+      return;
+    }
+    this.#held = Object.freeze({ backend, ...held });
+    this.#state = 'held';
+    this.#requests.resolve(undefined);
+  }
+
+  waitForRequest(): Promise<void> {
+    this.#owner.assertActive('waitForRequest');
+    if (this.#state === 'cancelled') {
+      throw this.#cancellationFor('waitForRequest');
+    }
+    const deadlineMs = this.#owner.holdOptions.operationTimeoutMs;
+    return this.#requests.wait(
+      'waitForRequest',
+      deadlineMs,
+      () =>
+        new BluetoothTimeoutError(
+          `Timed out waiting for the held Bluetooth ${this.#label} request.`,
+          {
+            context: {
+              operation: 'waitForRequest',
+              heldOperation: this.#label,
+              deadlineMs,
+            },
+          },
+        ),
+      () =>
+        this.#owner.withBackend(
+          (backend) => backend.checkLiveness('waitForRequest', 'playwright'),
+          'waitForRequest',
+        ),
+      (timeout) =>
+        this.#owner.withBackend(
+          (backend) =>
+            backend.diagnoseTimeout('waitForRequest', 'playwright', timeout),
+          'waitForRequest',
+        ),
+      this.#state === 'queued' ? undefined : { value: undefined },
+    );
+  }
+
+  settle(operation: string, response: T | undefined): Promise<void> {
+    this.#owner.assertActive(operation);
+    if (this.#state === 'cancelled') throw this.#cancellationFor(operation);
+    if (this.#state === 'queued') {
+      throw new BluetoothValidationError(
+        'Held Bluetooth response cannot be settled before its operation arrives.',
+        {
+          context: {
+            reason: 'held-response-not-requested',
+            heldOperation: this.#label,
+          },
+        },
+      );
+    }
+    const held = this.#held;
+    if (this.#state !== 'held' || held === undefined) {
+      throw new BluetoothValidationError(
+        'Held Bluetooth response was already settled.',
+        {
+          context: {
+            reason: 'held-response-already-settled',
+            heldOperation: this.#label,
+          },
+        },
+      );
+    }
+    this.#state = 'settling';
+    const prepared = held.build(response ?? held.defaultResponse());
+    return this.#owner
+      .enqueueDelivery(held.operation, held.backend, prepared)
+      .finally(() => {
+        this.#state = 'settled';
+        this.#finish();
+      });
+  }
+
+  dispose(cause: unknown): void {
+    if (this.#state === 'queued' || this.#state === 'held') this.#cancel(cause);
+  }
+
+  #cancel(cause: unknown): void {
+    this.#state = 'cancelled';
+    this.#cancellation = cause;
+    this.#requests.reject(cause);
+    this.#finish();
+  }
+
+  /** Releases the operation, backend and queue references once terminal. */
+  #finish(): void {
+    this.#held = undefined;
+    const finished = this.#finished;
+    this.#finished = undefined;
+    finished?.();
+  }
+
+  #cancellationFor(operation: string): unknown {
+    const cause = this.#cancellation;
+    return typeof cause === 'function'
+      ? (cause as (operation: string) => unknown)(operation)
+      : cause;
   }
 }
 
@@ -466,184 +669,142 @@ class StickyExpectation {
   }
 }
 
-interface HandleOwner {
+/** @internal */
+export interface HandleOwner {
+  readonly holdOptions: Readonly<{
+    scheduler: HandleDeadlineScheduler;
+    operationTimeoutMs: number;
+  }>;
   assertActive(operation: string): void;
   withBackend<T>(
     operation: (backend: BluetoothHandleBackend) => Promise<T>,
     operationName?: string,
   ): Promise<T>;
+  enqueueDelivery(
+    operation: string,
+    backend: BluetoothHandleBackend,
+    prepared: PreparedOperation,
+  ): Promise<void>;
 }
 
-class HeldConnectionState {
-  readonly handle: HeldConnection;
-  readonly #forget: () => void;
-  readonly #waits: WaitGroup<void>;
-  #release: (() => Promise<void>) | undefined;
-  #prepared: PreparedOperation | undefined;
-  #unsubscribe: (() => void) | undefined;
-  #interruptDelivery: ((cause: unknown) => void) | undefined;
-  #delivery: Promise<void> | undefined;
-  #failure: { cause: unknown } | undefined;
-  #assigned = false;
-  #finished = false;
+class HeldGattResponseFacade implements HeldGattResponse {
+  readonly #slot: HeldResponseSlot<PeripheralOperationResponse>;
+
+  constructor(slot: HeldResponseSlot<PeripheralOperationResponse>) {
+    this.#slot = slot;
+    Object.freeze(this);
+  }
+
+  waitForRequest(): Promise<void> {
+    return this.#slot.waitForRequest();
+  }
+
+  release(): Promise<void> {
+    return this.#slot.settle('release', Object.freeze({ result: 'success' }));
+  }
+
+  releaseError(error: HciErrorName): Promise<void> {
+    assertHciError(error);
+    return this.#slot.settle(
+      'releaseError',
+      Object.freeze({ result: 'error', error }),
+    );
+  }
+}
+
+class HeldReadResponseFacade<T> implements HeldReadResponse {
+  readonly #slot: HeldResponseSlot<T>;
+  readonly #success: (data: Uint8Array) => T;
+  readonly #failure: (error: AttErrorName) => T;
 
   constructor(
-    owner: HandleOwner,
-    scheduler: HandleDeadlineScheduler,
-    timeoutMs: number,
-    address: BluetoothAddress,
-    remove: () => boolean,
-    forget: () => void,
+    slot: HeldResponseSlot<T>,
+    success: (data: Uint8Array) => T,
+    failure: (error: AttErrorName) => T,
   ) {
-    this.#forget = forget;
-    this.#waits = new WaitGroup<void>(scheduler, () => undefined);
-    this.handle = Object.freeze({
-      waitForRequest: () => {
-        owner.assertActive('waitForRequest');
-        return this.#waitForRequest(address, timeoutMs);
-      },
-      resume: () => {
-        owner.assertActive('resume');
-        return this.#resume();
-      },
-      cancel: () => {
-        owner.assertActive('cancel');
-        if (!remove()) return false;
-        this.abort(
-          new BluetoothCancelledError(
-            'The queued connection hold was cancelled.',
-            {
-              context: {
-                address,
-                operation: 'cancel',
-                operationLayer: 'playwright',
-              },
-            },
-          ),
-        );
-        return true;
-      },
-    });
+    this.#slot = slot;
+    this.#success = success;
+    this.#failure = failure;
+    Object.freeze(this);
   }
 
-  bind(
-    backend: BluetoothHandleBackend,
-    id: string,
-    prepared: PreparedOperation,
-    release: () => Promise<void>,
-  ): void {
-    this.#prepared = prepared;
-    this.#release = release;
-    try {
-      this.#unsubscribe = backend.onGattOperationInterrupted(id, (error) => {
-        this.abort(error);
-      });
-    } catch (cause) {
-      this.abort(cause);
-      throw cause;
-    }
-    this.#assigned = true;
-    this.#waits.resolve(undefined);
+  waitForRequest(): Promise<void> {
+    return this.#slot.waitForRequest();
   }
 
-  assertUninterrupted(): void {
-    if (this.#failure !== undefined) throw this.#failure.cause;
+  release(data?: ByteSource): Promise<void> {
+    const response =
+      data === undefined ? undefined : this.#success(copyBytes(data));
+    return this.#slot.settle('release', response);
   }
 
-  abort(cause: unknown): void {
-    if (this.#finished) return;
-    const deliveryCause =
-      typeof cause === 'function'
-        ? (cause as (operation: string) => unknown)('resume')
-        : cause;
-    this.#failure = { cause: deliveryCause };
-    this.#waits.reject(cause);
-    this.#prepared?.abort();
-    this.#interruptDelivery?.(deliveryCause);
-    this.#finish();
+  releaseError(error: AttErrorName): Promise<void> {
+    assertAttError(error);
+    return this.#slot.settle('releaseError', this.#failure(error));
+  }
+}
+
+class HeldAttributeResponseFacade<T> implements HeldAttributeResponse {
+  readonly #slot: HeldResponseSlot<T>;
+  readonly #success: () => T;
+  readonly #failure: (error: AttErrorName) => T;
+
+  constructor(
+    slot: HeldResponseSlot<T>,
+    success: () => T,
+    failure: (error: AttErrorName) => T,
+  ) {
+    this.#slot = slot;
+    this.#success = success;
+    this.#failure = failure;
+    Object.freeze(this);
   }
 
-  async #waitForRequest(
-    address: BluetoothAddress,
-    timeoutMs: number,
-  ): Promise<void> {
-    this.assertUninterrupted();
-    if (this.#assigned) return;
-    return this.#waits.wait(
-      'waitForRequest',
-      timeoutMs,
-      () =>
-        new BluetoothTimeoutError(
-          'The held connection did not receive a request.',
-          {
-            context: {
-              address,
-              deadlineMs: timeoutMs,
-              deadlineKind: 'application-operation',
-              timeoutPhase: 'operation',
-              operation: 'waitForRequest',
-              operationLayer: 'playwright',
-            },
-          },
-        ),
-      () => Promise.resolve(),
-      (timeout) => Promise.reject(timeout),
-    );
+  waitForRequest(): Promise<void> {
+    return this.#slot.waitForRequest();
   }
 
-  async #resume(): Promise<void> {
-    this.assertUninterrupted();
-    if (this.#delivery !== undefined) return this.#delivery;
-    const release = this.#release;
-    if (release === undefined) {
-      throw new BluetoothValidationError(
-        'The held connection has not received a request.',
-        {
-          context: {
-            operation: 'resume',
-            operationLayer: 'playwright',
-            reason: 'connection-request-not-received',
-          },
-        },
-      );
-    }
-    const interruption = new Promise<never>((_resolve, reject) => {
-      this.#interruptDelivery = reject;
-    });
-    this.#delivery = Promise.race([interruption, release()]).then(
-      () => {
-        this.#finish();
-      },
-      (cause: unknown) => {
-        this.abort(cause);
-        throw cause;
-      },
-    );
-    return this.#delivery;
+  release(): Promise<void> {
+    return this.#slot.settle('release', this.#success());
   }
 
-  #finish(): void {
-    this.#finished = true;
-    this.#unsubscribe?.();
-    this.#unsubscribe = undefined;
-    this.#release = undefined;
-    this.#prepared = undefined;
-    this.#interruptDelivery = undefined;
-    this.#forget();
+  releaseError(error: AttErrorName): Promise<void> {
+    assertAttError(error);
+    return this.#slot.settle('releaseError', this.#failure(error));
   }
+}
+
+function heldSlot<T>(
+  owner: HandleOwner,
+  queue: ResponseQueue<T>,
+  label: string,
+): HeldResponseSlot<T> {
+  owner.assertActive('queueHold');
+  const slot = new HeldResponseSlot<T>(owner, label);
+  queue.pushHold(slot);
+  return slot;
 }
 
 class GattResponseQueueFacade implements GattResponseQueue {
   readonly #owner: HandleOwner;
-  readonly #queue: Pick<ResponseQueue<PeripheralOperationResponse>, 'push'>;
+  readonly #queue: ResponseQueue<PeripheralOperationResponse>;
+  readonly #label: GattOperationEvent['type'];
 
   constructor(
     owner: HandleOwner,
-    queue: Pick<ResponseQueue<PeripheralOperationResponse>, 'push'>,
+    queue: ResponseQueue<PeripheralOperationResponse>,
+    label: GattOperationEvent['type'],
   ) {
     this.#owner = owner;
     this.#queue = queue;
+    this.#label = label;
     Object.freeze(this);
+  }
+
+  queueHold(): HeldGattResponse {
+    return new HeldGattResponseFacade(
+      heldSlot(this.#owner, this.#queue, this.#label),
+    );
   }
 
   queueSuccess(): void {
@@ -684,6 +845,14 @@ class ReadResponseQueueFacade implements ReadResponseQueue {
     this.#owner.assertActive('queueError');
     this.#queue.push(Object.freeze({ type: 'read', result: 'error', error }));
   }
+
+  queueHold(): HeldReadResponse {
+    return new HeldReadResponseFacade(
+      heldSlot(this.#owner, this.#queue, 'read'),
+      (data) => Object.freeze({ type: 'read', result: 'success', data }),
+      (error) => Object.freeze({ type: 'read', result: 'error', error }),
+    );
+  }
 }
 
 class AttributeResponseQueueFacade implements AttributeResponseQueue {
@@ -716,6 +885,15 @@ class AttributeResponseQueueFacade implements AttributeResponseQueue {
       Object.freeze({ type: this.#type, result: 'error', error }),
     );
   }
+
+  queueHold(): HeldAttributeResponse {
+    const type = this.#type;
+    return new HeldAttributeResponseFacade(
+      heldSlot(this.#owner, this.#queue, type),
+      () => Object.freeze({ type, result: 'success' }),
+      (error) => Object.freeze({ type, result: 'error', error }),
+    );
+  }
 }
 
 class DescriptorReadResponseQueueFacade implements ReadResponseQueue {
@@ -744,6 +922,14 @@ class DescriptorReadResponseQueueFacade implements ReadResponseQueue {
     this.#owner.assertActive('queueError');
     this.#queue.push(Object.freeze({ type: 'read', result: 'error', error }));
   }
+
+  queueHold(): HeldReadResponse {
+    return new HeldReadResponseFacade(
+      heldSlot(this.#owner, this.#queue, 'read'),
+      (data) => Object.freeze({ type: 'read', result: 'success', data }),
+      (error) => Object.freeze({ type: 'read', result: 'error', error }),
+    );
+  }
 }
 
 class DescriptorWriteResponseQueueFacade implements AttributeResponseQueue {
@@ -769,18 +955,24 @@ class DescriptorWriteResponseQueueFacade implements AttributeResponseQueue {
     this.#owner.assertActive('queueError');
     this.#queue.push(Object.freeze({ type: 'write', result: 'error', error }));
   }
+
+  queueHold(): HeldAttributeResponse {
+    return new HeldAttributeResponseFacade(
+      heldSlot(this.#owner, this.#queue, 'write'),
+      () => Object.freeze({ type: 'write', result: 'success' }),
+      (error) => Object.freeze({ type: 'write', result: 'error', error }),
+    );
+  }
 }
 
 class PeripheralHandleState {
   readonly definition: NormalizedPeripheral;
   readonly handle: PeripheralHandle;
   readonly #owner: HandleOwner;
-  readonly #connectionResponses = new ResponseQueue<
-    PeripheralOperationResponse | HeldConnectionState
-  >();
+  readonly #connectionResponses =
+    new ResponseQueue<PeripheralOperationResponse>();
   readonly #discoveryResponses =
     new ResponseQueue<PeripheralOperationResponse>();
-  readonly #heldConnections = new Set<HeldConnectionState>();
   readonly #journal: BoundedJournal<PeripheralOperationRecord>;
   readonly #characteristics = new Map<string, CharacteristicHandleState>();
   readonly #counters = createGattCounters();
@@ -815,37 +1007,14 @@ class PeripheralHandleState {
         );
       }
     }
-    const connection = new GattResponseQueueFacade(
-      owner,
-      this.#connectionResponses,
-    );
     this.handle = new FixturePeripheralHandle(
       this,
-      Object.freeze({
-        queueSuccess: () => {
-          connection.queueSuccess();
-        },
-        queueError: (error: HciErrorName) => {
-          connection.queueError(error);
-        },
-        holdNext: () => {
-          owner.assertActive('holdNext');
-          const held: HeldConnectionState = new HeldConnectionState(
-            owner,
-            options.scheduler,
-            options.operationTimeoutMs,
-            definition.address,
-            () => this.#connectionResponses.remove(held),
-            () => {
-              this.#heldConnections.delete(held);
-            },
-          );
-          this.#heldConnections.add(held);
-          this.#connectionResponses.push(held);
-          return held.handle;
-        },
-      }),
-      new GattResponseQueueFacade(owner, this.#discoveryResponses),
+      new GattResponseQueueFacade(
+        owner,
+        this.#connectionResponses,
+        'connection',
+      ),
+      new GattResponseQueueFacade(owner, this.#discoveryResponses, 'discovery'),
     );
   }
 
@@ -887,23 +1056,35 @@ class PeripheralHandleState {
     event: GattOperationEvent,
     backend: BluetoothHandleBackend,
     sequence: number,
-    schedule: (prepared: PreparedOperation) => Promise<void>,
   ): PreparedOperation | undefined {
     const queue =
       event.type === 'connection'
         ? this.#connectionResponses
         : this.#discoveryResponses;
-    const selected = queue.select(
+    const selection = queue.select(
       () => defaultGattResponses[this.definition.defaults[event.type]],
     );
-    const held =
-      selected.response instanceof HeldConnectionState
-        ? selected.response
-        : undefined;
-    const response =
-      selected.response instanceof HeldConnectionState
-        ? defaultGattResponses.success
-        : selected.response;
+    if ('hold' in selection) {
+      selection.hold.attach(backend, event.operationId, {
+        operation: 'respondToGattOperation',
+        build: (response) =>
+          this.#prepareSelected(event, backend, sequence, {
+            response,
+            source: 'held',
+          }),
+        defaultResponse: selection.defaultResponse,
+      });
+      return undefined;
+    }
+    return this.#prepareSelected(event, backend, sequence, selection);
+  }
+
+  #prepareSelected(
+    event: GattOperationEvent,
+    backend: BluetoothHandleBackend,
+    sequence: number,
+    selected: SelectedResponse<PeripheralOperationResponse>,
+  ): PreparedOperation {
     const request = Object.freeze({ type: event.type });
     let recorded = false;
     const record = (delivery: OperationResponseDelivery): void => {
@@ -913,7 +1094,7 @@ class PeripheralHandleState {
         Object.freeze({
           sequence,
           request,
-          response,
+          response: selected.response,
           responseSource: selected.source,
           responseDelivery: delivery,
         }),
@@ -927,18 +1108,16 @@ class PeripheralHandleState {
       let failure: unknown;
       try {
         assertCommit();
-        held?.assertUninterrupted();
         await backend.respondToGattOperation(
           {
             operationId: event.operationId,
             type: event.type,
-            ...response,
+            ...selected.response,
           },
           options,
         );
         assertCommit();
-        held?.assertUninterrupted();
-        this.#counters[event.type][response.result] += 1;
+        this.#counters[event.type][selected.response.result] += 1;
       } catch (cause) {
         delivery = 'failed';
         failure = cause;
@@ -946,14 +1125,11 @@ class PeripheralHandleState {
       record(delivery);
       if (delivery === 'failed') throw failure;
     };
-    const prepared = Object.assign(deliver, {
+    return Object.assign(deliver, {
       abort: () => {
         record('failed');
       },
     });
-    if (held === undefined) return prepared;
-    held.bind(backend, event.operationId, prepared, () => schedule(prepared));
-    return undefined;
   }
 
   prepareCharacteristic(
@@ -1022,9 +1198,8 @@ class PeripheralHandleState {
   }
 
   dispose(cause: unknown): void {
-    this.#connectionResponses.clear();
-    this.#discoveryResponses.clear();
-    for (const held of this.#heldConnections) held.abort(cause);
+    this.#connectionResponses.dispose(cause);
+    this.#discoveryResponses.dispose(cause);
     for (const characteristic of this.#characteristics.values()) {
       characteristic.dispose(cause);
     }
@@ -1032,13 +1207,13 @@ class PeripheralHandleState {
 }
 
 class FixturePeripheralHandle implements PeripheralHandle {
-  readonly connection: ConnectionResponseQueue;
+  readonly connection: GattResponseQueue;
   readonly discovery: GattResponseQueue;
   readonly #state: PeripheralHandleState;
 
   constructor(
     state: PeripheralHandleState,
-    connection: ConnectionResponseQueue,
+    connection: GattResponseQueue,
     discovery: GattResponseQueue,
   ) {
     this.#state = state;
@@ -1275,8 +1450,29 @@ class CharacteristicHandleState {
     event: CharacteristicOperationEvent,
     backend: BluetoothHandleBackend,
     sequence: number,
+  ): PreparedOperation | undefined {
+    const selection = this.#selectResponse(event.type);
+    if ('hold' in selection) {
+      selection.hold.attach(backend, event.operationId, {
+        operation: 'respondToCharacteristicOperation',
+        build: (response) =>
+          this.#prepareSelected(event, backend, sequence, {
+            response,
+            source: 'held',
+          }),
+        defaultResponse: selection.defaultResponse,
+      });
+      return undefined;
+    }
+    return this.#prepareSelected(event, backend, sequence, selection);
+  }
+
+  #prepareSelected(
+    event: CharacteristicOperationEvent,
+    backend: BluetoothHandleBackend,
+    sequence: number,
+    selected: SelectedResponse<CharacteristicOperationResponseSelection>,
   ): PreparedOperation {
-    const selected = this.#selectResponse(event.type);
     const request = characteristicRequest(event);
     let recorded = false;
     const record = (delivery: OperationResponseDelivery): void => {
@@ -1332,10 +1528,10 @@ class CharacteristicHandleState {
   }
 
   dispose(cause: unknown): void {
-    this.#readResponses.clear();
-    this.#writeResponses.clear();
-    this.#subscriptionResponses.clear();
-    this.#unsubscriptionResponses.clear();
+    this.#readResponses.dispose(cause);
+    this.#writeResponses.dispose(cause);
+    this.#subscriptionResponses.dispose(cause);
+    this.#unsubscriptionResponses.dispose(cause);
     this.#successfulReads.dispose(cause);
     this.#successfulSubscriptions.dispose(cause);
     this.#successfulUnsubscriptions.dispose(cause);
@@ -1347,7 +1543,9 @@ class CharacteristicHandleState {
 
   #selectResponse(
     type: CharacteristicOperationEvent['type'],
-  ): SelectedResponse<CharacteristicOperationResponseSelection> {
+  ):
+    | SelectedResponse<CharacteristicOperationResponseSelection>
+    | HeldSelection<CharacteristicOperationResponseSelection> {
     if (type === 'read') {
       return this.#readResponses.select(() =>
         Object.freeze({
@@ -1546,8 +1744,29 @@ class DescriptorHandleState {
     event: DescriptorOperationEvent,
     backend: BluetoothHandleBackend,
     sequence: number,
+  ): PreparedOperation | undefined {
+    const selection = this.#selectResponse(event.type);
+    if ('hold' in selection) {
+      selection.hold.attach(backend, event.operationId, {
+        operation: 'respondToDescriptorOperation',
+        build: (response) =>
+          this.#prepareSelected(event, backend, sequence, {
+            response,
+            source: 'held',
+          }),
+        defaultResponse: selection.defaultResponse,
+      });
+      return undefined;
+    }
+    return this.#prepareSelected(event, backend, sequence, selection);
+  }
+
+  #prepareSelected(
+    event: DescriptorOperationEvent,
+    backend: BluetoothHandleBackend,
+    sequence: number,
+    selected: SelectedResponse<DescriptorOperationResponseSelection>,
   ): PreparedOperation {
-    const selected = this.#selectResponse(event.type);
     const request = descriptorRequest(event);
     let recorded = false;
     const record = (delivery: OperationResponseDelivery): void => {
@@ -1597,14 +1816,16 @@ class DescriptorHandleState {
   }
 
   dispose(cause: unknown): void {
-    this.#readResponses.clear();
-    this.#writeResponses.clear();
+    this.#readResponses.dispose(cause);
+    this.#writeResponses.dispose(cause);
     this.#writes.reject(cause);
   }
 
   #selectResponse(
     type: DescriptorOperationEvent['type'],
-  ): SelectedResponse<DescriptorOperationResponseSelection> {
+  ):
+    | SelectedResponse<DescriptorOperationResponseSelection>
+    | HeldSelection<DescriptorOperationResponseSelection> {
     if (type === 'read') {
       return this.#readResponses.select(() =>
         Object.freeze({
@@ -1728,6 +1949,22 @@ export class BluetoothHandleController implements HandleOwner {
     return this.#runtime.withBackend(operation, operationName);
   }
 
+  get holdOptions(): HandleOwner['holdOptions'] {
+    return {
+      scheduler: this.#scheduler,
+      operationTimeoutMs: this.#runtime.options.operationTimeoutMs,
+    };
+  }
+
+  enqueueDelivery(
+    operation: string,
+    backend: BluetoothHandleBackend,
+    prepared: PreparedOperation,
+  ): Promise<void> {
+    this.assertActive(operation);
+    return this.#enqueue(operation, backend, prepared);
+  }
+
   #invalidatedError(operation: string): BluetoothBackendStoppedError {
     const record = this.#invalidation;
     if (record === undefined)
@@ -1835,48 +2072,48 @@ export class BluetoothHandleController implements HandleOwner {
     if (peripheral === undefined) return;
     const sequence = this.#nextSequence;
     this.#nextSequence += 1;
+    const prepared =
+      copiedEvent.kind === 'gatt-operation'
+        ? peripheral.prepare(copiedEvent, backend, sequence)
+        : copiedEvent.kind === 'characteristic-operation'
+          ? peripheral.prepareCharacteristic(copiedEvent, backend, sequence)
+          : peripheral.prepareDescriptor(copiedEvent, backend, sequence);
+    if (prepared === undefined) return;
     const operation =
       copiedEvent.kind === 'gatt-operation'
         ? 'respondToGattOperation'
         : copiedEvent.kind === 'characteristic-operation'
           ? 'respondToCharacteristicOperation'
           : 'respondToDescriptorOperation';
-    const prepared =
-      copiedEvent.kind === 'gatt-operation'
-        ? peripheral.prepare(copiedEvent, backend, sequence, (response) =>
-            this.#scheduleResponse(backend, operation, response),
-          )
-        : copiedEvent.kind === 'characteristic-operation'
-          ? peripheral.prepareCharacteristic(copiedEvent, backend, sequence)
-          : peripheral.prepareDescriptor(copiedEvent, backend, sequence);
-    if (prepared !== undefined) {
-      void this.#scheduleResponse(backend, operation, prepared).catch(
-        () => undefined,
-      );
-    }
+    void this.#enqueue(operation, backend, prepared).catch(() => undefined);
   }
 
-  async #scheduleResponse(
-    backend: BluetoothHandleBackend,
+  /**
+   * Deliver one prepared response after every earlier delivery, inside its own
+   * command budget. Rejects with the delivery failure.
+   */
+  #enqueue(
     operation: string,
+    backend: BluetoothHandleBackend,
     prepared: PreparedOperation,
   ): Promise<void> {
     const previous = this.#responseChain;
-    const state = { callbackEntered: false, preparedStarted: false };
+    let callbackEntered = false;
+    let preparedStarted = false;
     let releaseQueue: () => void = () => undefined;
     this.#responseChain = new Promise<void>((resolve) => {
       releaseQueue = resolve;
     });
-    try {
-      await backend.withCommandBudget(
+    return backend
+      .withCommandBudget(
         operation,
         'playwright',
         async (options, assertCommit) => {
-          state.callbackEntered = true;
+          callbackEntered = true;
           try {
             await previous;
-            if (state.preparedStarted) return;
-            state.preparedStarted = true;
+            if (preparedStarted) return;
+            preparedStarted = true;
             await prepared(options, () => {
               assertCommit();
               this.assertActive(operation);
@@ -1885,13 +2122,13 @@ export class BluetoothHandleController implements HandleOwner {
             releaseQueue();
           }
         },
-      );
-    } catch (cause) {
-      prepared.abort();
-      state.preparedStarted = true;
-      if (!state.callbackEntered) void previous.then(releaseQueue);
-      throw cause;
-    }
+      )
+      .catch((cause: unknown) => {
+        prepared.abort();
+        preparedStarted = true;
+        if (!callbackEntered) void previous.then(releaseQueue);
+        throw cause;
+      });
   }
 }
 

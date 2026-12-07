@@ -9,6 +9,8 @@ import {
   type DescriptorOperationResponse,
   type GattOperationResponse,
 } from '@gattlab/core';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import type { CdpLabInvalidation } from '@gattlab/cdp';
 
@@ -16,10 +18,13 @@ import {
   createBluetoothLab,
   type GattLabRuntime,
 } from '../src/bluetooth-lab.js';
-import type {
-  BluetoothHandleBackend,
-  HandleDeadline,
-  HandleDeadlineScheduler,
+import {
+  HeldResponseSlot,
+  ResponseQueue,
+  type BluetoothHandleBackend,
+  type HandleDeadline,
+  type HandleDeadlineScheduler,
+  type HandleOwner,
 } from '../src/handles.js';
 
 interface HandleHarness {
@@ -33,6 +38,7 @@ interface HandleHarness {
   readonly createPreconnectedPeripheral: ReturnType<typeof vi.fn>;
   readonly capturePeripheralDiagnostics: ReturnType<typeof vi.fn>;
   readonly disconnect: ReturnType<typeof vi.fn>;
+  readonly holdOperation: ReturnType<typeof vi.fn<(id: string) => boolean>>;
   readonly respondToCharacteristicOperation: ReturnType<typeof vi.fn>;
   readonly respondToDescriptorOperation: ReturnType<typeof vi.fn>;
   readonly respondToGattOperation: ReturnType<typeof vi.fn>;
@@ -42,10 +48,6 @@ interface HandleHarness {
   readonly stop: ReturnType<typeof vi.fn>;
   readonly withBackend: ReturnType<typeof vi.fn>;
   emit(event: BackendBluetoothEvent): void;
-  interrupt(
-    operationId: string,
-    error: BluetoothTimeoutError | BluetoothCancelledError,
-  ): void;
 }
 
 interface ManualEntry {
@@ -107,6 +109,7 @@ function createHarness(
     operationHistoryLimit?: number;
     operationTimeoutMs?: number;
     respondToGattOperation?: (response: GattOperationResponse) => Promise<void>;
+    holdOperation?: (operationId: string) => boolean;
   }> = {},
 ): HandleHarness {
   let listener: ((event: BackendBluetoothEvent) => void) | undefined;
@@ -114,6 +117,9 @@ function createHarness(
   const simulateAdvertisement = vi.fn(async () => undefined);
   const createPreconnectedPeripheral = vi.fn(async () => undefined);
   const disconnect = vi.fn(async () => undefined);
+  const holdOperation = vi.fn<(id: string) => boolean>(
+    overrides.holdOperation ?? (() => true),
+  );
   const respondToGattOperation = vi.fn(
     overrides.respondToGattOperation ?? (async () => undefined),
   );
@@ -124,10 +130,6 @@ function createHarness(
     (response: DescriptorOperationResponse) => Promise<void>
   >(async () => undefined);
   const invalidationListeners = new Set<(record: CdpLabInvalidation) => void>();
-  const interruptions = new Map<
-    string,
-    (error: BluetoothTimeoutError | BluetoothCancelledError) => void
-  >();
   let invalidation: CdpLabInvalidation | undefined;
   const assertUsable = (operation: string): void => {
     if (invalidation === undefined) return;
@@ -166,18 +168,8 @@ function createHarness(
     simulateAdvertisement,
     createPreconnectedPeripheral,
     disconnect,
+    holdOperation,
     respondToGattOperation,
-    onGattOperationInterrupted(
-      operationId: string,
-      listener: (
-        error: BluetoothTimeoutError | BluetoothCancelledError,
-      ) => void,
-    ) {
-      interruptions.set(operationId, listener);
-      return () => {
-        interruptions.delete(operationId);
-      };
-    },
     respondToCharacteristicOperation,
     respondToDescriptorOperation,
     onEvent(nextListener) {
@@ -223,6 +215,7 @@ function createHarness(
     capturePeripheralDiagnostics,
     createPreconnectedPeripheral,
     disconnect,
+    holdOperation,
     respondToCharacteristicOperation,
     respondToDescriptorOperation,
     respondToGattOperation,
@@ -233,9 +226,6 @@ function createHarness(
     withBackend,
     emit(event) {
       listener?.(event);
-    },
-    interrupt(operationId, error) {
-      interruptions.get(operationId)?.(error);
     },
   };
 }
@@ -291,162 +281,6 @@ function characteristicEvent(
 async function flushOperations(): Promise<void> {
   for (let index = 0; index < 20; index += 1) await Promise.resolve(undefined);
 }
-
-function connectionEvent(
-  operationId: string,
-  type: 'connection' | 'discovery' = 'connection',
-  address = normalizeBluetoothAddress('09:09:09:09:09:09'),
-): BackendBluetoothEvent {
-  return {
-    kind: 'gatt-operation',
-    operationId,
-    type,
-    peripheral: {
-      kind: 'peripheral',
-      address,
-    },
-  };
-}
-
-describe('held connection responses', () => {
-  it('keeps FIFO selection and schedules delivery only when released', async () => {
-    const harness = createHarness();
-    const lab = createBluetoothLab(harness.runtime, harness.scheduler);
-    const peripheral = await lab.createPeripheral(peripheralDefinition());
-    const other = await lab.createPeripheral({
-      ...peripheralDefinition(),
-      address: '09:09:09:09:09:08',
-    });
-    peripheral.connection.queueSuccess();
-    const held = peripheral.connection.holdNext();
-    await expect(held.resume()).rejects.toBeInstanceOf(Error);
-    const requested = held.waitForRequest();
-    harness.emit(connectionEvent('initial'));
-    harness.emit(connectionEvent('held'));
-    harness.emit(connectionEvent('independent', 'discovery'));
-    harness.emit(connectionEvent('other-peer', 'connection', other.address));
-    await requested;
-    await flushOperations();
-    expect(
-      harness.respondToGattOperation.mock.calls.map(
-        ([response]) => response.operationId,
-      ),
-    ).toEqual(['initial', 'independent', 'other-peer']);
-    await Promise.all([held.resume(), held.resume()]);
-    expect(
-      harness.respondToGattOperation.mock.calls.map(
-        ([response]) => response.operationId,
-      ),
-    ).toEqual(['initial', 'independent', 'other-peer', 'held']);
-    expect(
-      peripheral.operations().find(({ sequence }) => sequence === 2),
-    ).toMatchObject({
-      responseSource: 'queued',
-      responseDelivery: 'succeeded',
-    });
-    await lab.dispose();
-  });
-
-  it('observes the wait budget without changing the queue and cancels explicitly', async () => {
-    const harness = createHarness({ operationTimeoutMs: 45_000 });
-    const lab = createBluetoothLab(harness.runtime, harness.scheduler);
-    const peripheral = await lab.createPeripheral(peripheralDefinition());
-    const held = peripheral.connection.holdNext();
-    const firstWait = expect(held.waitForRequest()).rejects.toBeInstanceOf(
-      BluetoothTimeoutError,
-    );
-    await flushOperations();
-    expect(harness.scheduler.activeBudgets).toEqual([45_000]);
-    harness.scheduler.advance(45_000);
-    await firstWait;
-    const secondWait = expect(held.waitForRequest()).rejects.toBeInstanceOf(
-      BluetoothCancelledError,
-    );
-    expect(held.cancel()).toBe(true);
-    expect(held.cancel()).toBe(false);
-    await secondWait;
-    harness.emit(connectionEvent('after-cancel'));
-    await flushOperations();
-    expect(harness.respondToGattOperation).toHaveBeenCalledOnce();
-    await lab.dispose();
-  });
-
-  it('retains the exact interruption and journals it even without resume', async () => {
-    const harness = createHarness();
-    const lab = createBluetoothLab(harness.runtime, harness.scheduler);
-    const peripheral = await lab.createPeripheral(peripheralDefinition());
-    const held = peripheral.connection.holdNext();
-    harness.emit(connectionEvent('held'));
-    await held.waitForRequest();
-    expect(held.cancel()).toBe(false);
-    const error = new BluetoothTimeoutError('registry deadline');
-    harness.interrupt('held', error);
-    expect(peripheral.operations()).toMatchObject([
-      { responseSource: 'queued', responseDelivery: 'failed' },
-    ]);
-    await expect(held.resume()).rejects.toBe(error);
-    expect(harness.respondToGattOperation).not.toHaveBeenCalled();
-    await lab.dispose();
-  });
-
-  it('clears unassigned observations and bound responses on disposal', async () => {
-    const harness = createHarness();
-    const lab = createBluetoothLab(harness.runtime, harness.scheduler);
-    const peripheral = await lab.createPeripheral(peripheralDefinition());
-    const held = peripheral.connection.holdNext();
-    const waiting = peripheral.connection.holdNext();
-    const stopped = expect(waiting.waitForRequest()).rejects.toBeInstanceOf(
-      BluetoothBackendStoppedError,
-    );
-    harness.emit(connectionEvent('held'));
-    await held.waitForRequest();
-    await lab.dispose();
-    await stopped;
-    expect(() => peripheral.connection.holdNext()).toThrow(
-      BluetoothBackendStoppedError,
-    );
-    expect(() => waiting.cancel()).toThrow(BluetoothBackendStoppedError);
-    expect(() => {
-      void held.waitForRequest().catch(() => undefined);
-    }).toThrow(BluetoothBackendStoppedError);
-    expect(() => {
-      void held.resume().catch(() => undefined);
-    }).toThrow(BluetoothBackendStoppedError);
-    expect(harness.scheduler.activeCount).toBe(0);
-    expect(harness.respondToGattOperation).not.toHaveBeenCalled();
-    expect(peripheral.operations()).toMatchObject([
-      { responseDelivery: 'failed' },
-    ]);
-  });
-
-  it('lets an interruption win while a resumed response waits to send', async () => {
-    const active = deferredOperation<undefined>();
-    const harness = createHarness({
-      respondToGattOperation: () => active.promise,
-    });
-    const lab = createBluetoothLab(harness.runtime, harness.scheduler);
-    const peripheral = await lab.createPeripheral(peripheralDefinition());
-    harness.emit(connectionEvent('independent', 'discovery'));
-    const held = peripheral.connection.holdNext();
-    harness.emit(connectionEvent('held'));
-    await held.waitForRequest();
-
-    const error = new BluetoothCancelledError('disconnected while queued');
-    const release = expect(held.resume()).rejects.toBe(error);
-    const duplicate = expect(held.resume()).rejects.toBe(error);
-    harness.interrupt('held', error);
-    await Promise.all([release, duplicate]);
-    active.resolve(undefined);
-    await flushOperations();
-    expect(harness.respondToGattOperation).toHaveBeenCalledOnce();
-    expect(
-      peripheral
-        .operations()
-        .filter(({ request }) => request.type === 'connection'),
-    ).toMatchObject([{ responseDelivery: 'failed' }]);
-    await lab.dispose();
-  });
-});
 
 describe('Bluetooth public handles', () => {
   it('validates before lazy start and rejects normalized duplicate addresses', async () => {
@@ -830,6 +664,336 @@ describe('Bluetooth public handles', () => {
     await peripheral.disconnect();
     expect(harness.simulateAdvertisement).toHaveBeenCalledOnce();
     expect(harness.disconnect).toHaveBeenCalledWith(peripheral.address, {});
+  });
+});
+
+function gattEvent(
+  operationId: string,
+  type: 'connection' | 'discovery',
+): BackendBluetoothEvent {
+  return {
+    kind: 'gatt-operation',
+    operationId,
+    peripheral: {
+      kind: 'peripheral',
+      address: normalizeBluetoothAddress('09:09:09:09:09:09'),
+    },
+    type,
+  };
+}
+
+function descriptorWriteEvent(operationId: string): BackendBluetoothEvent {
+  return {
+    kind: 'descriptor-operation',
+    operationId,
+    descriptor: {
+      kind: 'descriptor',
+      address: normalizeBluetoothAddress('09:09:09:09:09:09'),
+      serviceUuid: normalizeBluetoothUuid('180f'),
+      characteristicUuid: normalizeBluetoothUuid('2a19'),
+      descriptorUuid: normalizeBluetoothUuid('2901'),
+    },
+    type: 'write',
+    data: new Uint8Array([4]),
+  };
+}
+
+describe('held responses', () => {
+  it('holds a read without answering it, then releases copied bytes', async () => {
+    const harness = createHarness();
+    const bluetooth = createBluetoothLab(harness.runtime, harness.scheduler);
+    const peripheral = await bluetooth.createPeripheral(peripheralDefinition());
+    const characteristic = peripheral.characteristic('180f', '2a19');
+    const held = characteristic.reads.queueHold();
+    const requested = held.waitForRequest();
+
+    harness.emit(characteristicEvent('read-1', 'read'));
+    await expect(requested).resolves.toBeUndefined();
+    expect(harness.holdOperation).toHaveBeenCalledWith('read-1');
+    expect(harness.respondToCharacteristicOperation).not.toHaveBeenCalled();
+    expect(characteristic.operations()).toEqual([]);
+    // Already held: a later wait resolves after its entry fence.
+    await expect(held.waitForRequest()).resolves.toBeUndefined();
+
+    const bytes = new Uint8Array([7, 8]);
+    const released = held.release(bytes);
+    bytes[0] = 0;
+    await released;
+    expect(harness.respondToCharacteristicOperation).toHaveBeenCalledWith(
+      {
+        operationId: 'read-1',
+        type: 'read',
+        result: 'success',
+        data: new Uint8Array([7, 8]),
+      },
+      {},
+    );
+    expect(characteristic.operations()).toMatchObject([
+      {
+        sequence: 1,
+        request: { type: 'read' },
+        response: { result: 'success', data: new Uint8Array([7, 8]) },
+        responseSource: 'held',
+        responseDelivery: 'succeeded',
+      },
+    ]);
+    await expect(characteristic.expectRead()).resolves.toBeUndefined();
+
+    harness.emit(characteristicEvent('read-2', 'read'));
+    await flushOperations();
+    expect(harness.respondToCharacteristicOperation).toHaveBeenLastCalledWith(
+      {
+        operationId: 'read-2',
+        type: 'read',
+        result: 'success',
+        data: new Uint8Array([5]),
+      },
+      {},
+    );
+  });
+
+  it('drops a settled or cancelled hold instead of retaining it until dispose', async () => {
+    setFlagsFromString('--expose-gc');
+    const collectGarbage = runInNewContext('gc') as () => void;
+    const scheduler = new ManualScheduler();
+    const owner: HandleOwner = {
+      holdOptions: { scheduler, operationTimeoutMs: 1_000 },
+      assertActive: () => undefined,
+      withBackend: () => Promise.resolve(undefined as never),
+      enqueueDelivery: () => Promise.resolve(),
+    };
+    const accepting = { holdOperation: () => true };
+    const refusing = { holdOperation: () => false };
+    const queue = new ResponseQueue<number>();
+    const retained: WeakRef<HeldResponseSlot<number>>[] = [];
+    const held = {
+      operation: 'respondToCharacteristicOperation',
+      build: () =>
+        Object.assign(() => Promise.resolve(), { abort: () => undefined }),
+      defaultResponse: () => 0,
+    };
+    await (async () => {
+      const settled = new HeldResponseSlot<number>(owner, 'read');
+      const cancelled = new HeldResponseSlot<number>(owner, 'read');
+      queue.pushHold(settled);
+      queue.pushHold(cancelled);
+      retained.push(new WeakRef(settled), new WeakRef(cancelled));
+      const first = queue.select(() => 0);
+      const second = queue.select(() => 0);
+      if (!('hold' in first) || !('hold' in second)) throw new Error('hold');
+      first.hold.attach(accepting as never, 'read-1', held);
+      second.hold.attach(refusing as never, 'read-2', held);
+      await first.hold.settle('release', 1);
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collectGarbage();
+    expect(retained.map((reference) => reference.deref())).toEqual([
+      undefined,
+      undefined,
+    ]);
+    queue.dispose(new Error('disposed'));
+  });
+
+  it('keeps answering other operations while one is held', async () => {
+    const harness = createHarness();
+    const bluetooth = createBluetoothLab(harness.runtime, harness.scheduler);
+    const peripheral = await bluetooth.createPeripheral(peripheralDefinition());
+    const held = peripheral.connection.queueHold();
+
+    harness.emit(gattEvent('gatt-1', 'connection'));
+    harness.emit(gattEvent('gatt-2', 'discovery'));
+    await flushOperations();
+    expect(harness.respondToGattOperation).toHaveBeenCalledOnce();
+    expect(harness.respondToGattOperation).toHaveBeenLastCalledWith(
+      { operationId: 'gatt-2', type: 'discovery', result: 'success' },
+      {},
+    );
+
+    expect(() =>
+      held.releaseError('not-an-hci-error' as 'connection-timeout'),
+    ).toThrowError(
+      expect.objectContaining({ code: 'BLUETOOTH_VALIDATION_FAILED' }),
+    );
+    await held.releaseError('connection-timeout');
+    expect(harness.respondToGattOperation).toHaveBeenLastCalledWith(
+      {
+        operationId: 'gatt-1',
+        type: 'connection',
+        result: 'error',
+        error: 'connection-timeout',
+      },
+      {},
+    );
+    expect(peripheral.operations()).toMatchObject([
+      { sequence: 2, responseSource: 'default' },
+      {
+        sequence: 1,
+        request: { type: 'connection' },
+        response: { result: 'error', error: 'connection-timeout' },
+        responseSource: 'held',
+      },
+    ]);
+  });
+
+  it('releases the default read value and holds attribute operations in FIFO order', async () => {
+    const harness = createHarness();
+    const bluetooth = createBluetoothLab(harness.runtime, harness.scheduler);
+    const peripheral = await bluetooth.createPeripheral(peripheralDefinition());
+    const characteristic = peripheral.characteristic('180f', '2a19');
+    characteristic.subscriptions.queueError('unlikely-error');
+    const subscription = characteristic.subscriptions.queueHold();
+    const descriptorWrite = characteristic
+      .descriptor('2901')
+      .writes.queueHold();
+    const read = characteristic.reads.queueHold();
+
+    harness.emit(characteristicEvent('sub-1', 'subscribe-to-notifications'));
+    harness.emit(characteristicEvent('sub-2', 'subscribe-to-notifications'));
+    harness.emit(descriptorWriteEvent('desc-write-1'));
+    harness.emit(characteristicEvent('read-1', 'read'));
+    await flushOperations();
+    expect(harness.respondToCharacteristicOperation).toHaveBeenCalledOnce();
+    expect(harness.holdOperation.mock.calls).toEqual([
+      ['sub-2'],
+      ['desc-write-1'],
+      ['read-1'],
+    ]);
+
+    await read.release();
+    await subscription.releaseError('write-not-permitted');
+    await descriptorWrite.release();
+    expect(harness.respondToCharacteristicOperation.mock.calls).toEqual([
+      [
+        {
+          operationId: 'sub-1',
+          type: 'subscribe-to-notifications',
+          result: 'error',
+          error: 'unlikely-error',
+        },
+        {},
+      ],
+      [
+        {
+          operationId: 'read-1',
+          type: 'read',
+          result: 'success',
+          data: new Uint8Array([5]),
+        },
+        {},
+      ],
+      [
+        {
+          operationId: 'sub-2',
+          type: 'subscribe-to-notifications',
+          result: 'error',
+          error: 'write-not-permitted',
+        },
+        {},
+      ],
+    ]);
+    expect(harness.respondToDescriptorOperation).toHaveBeenCalledWith(
+      { operationId: 'desc-write-1', type: 'write', result: 'success' },
+      {},
+    );
+  });
+
+  it('rejects settling before the request, twice, or after disposal without sending', async () => {
+    const harness = createHarness();
+    const bluetooth = createBluetoothLab(harness.runtime, harness.scheduler);
+    const peripheral = await bluetooth.createPeripheral(peripheralDefinition());
+    const characteristic = peripheral.characteristic('180f', '2a19');
+    const held = characteristic.writes.queueHold();
+    const pending = characteristic.reads.queueHold();
+
+    expect(() => held.release()).toThrowError(
+      expect.objectContaining({
+        code: 'BLUETOOTH_VALIDATION_FAILED',
+        context: expect.objectContaining({
+          reason: 'held-response-not-requested',
+        }),
+      }),
+    );
+    harness.emit({
+      kind: 'characteristic-operation',
+      operationId: 'write-1',
+      characteristic: {
+        kind: 'characteristic',
+        address: peripheral.address,
+        serviceUuid: characteristic.serviceUuid,
+        characteristicUuid: characteristic.uuid,
+      },
+      type: 'write',
+      writeType: 'with-response',
+      data: new Uint8Array([1]),
+    });
+    await held.release();
+    expect(() => held.release()).toThrowError(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          reason: 'held-response-already-settled',
+        }),
+      }),
+    );
+    expect(harness.respondToCharacteristicOperation).toHaveBeenCalledOnce();
+
+    const waiting = pending.waitForRequest();
+    await flushOperations();
+    await bluetooth.dispose();
+    await expect(waiting).rejects.toMatchObject({
+      code: 'BLUETOOTH_BACKEND_STOPPED',
+    });
+    expect(() => pending.release()).toThrowError(
+      expect.objectContaining({ code: 'BLUETOOTH_BACKEND_STOPPED' }),
+    );
+    expect(harness.respondToCharacteristicOperation).toHaveBeenCalledOnce();
+  });
+
+  it('times out waitForRequest when no matching operation arrives', async () => {
+    const harness = createHarness();
+    const bluetooth = createBluetoothLab(harness.runtime, harness.scheduler);
+    const peripheral = await bluetooth.createPeripheral(peripheralDefinition());
+    const held = peripheral.discovery.queueHold();
+
+    const waiting = held.waitForRequest();
+    await flushOperations();
+    expect(harness.checkLiveness).toHaveBeenCalledWith(
+      'waitForRequest',
+      'playwright',
+    );
+    harness.scheduler.expireAll();
+    await expect(waiting).rejects.toMatchObject({
+      code: 'BLUETOOTH_TIMEOUT',
+      context: expect.objectContaining({
+        operation: 'waitForRequest',
+        heldOperation: 'discovery',
+        deadlineMs: 25,
+      }),
+    });
+  });
+
+  it('cancels a hold whose operation is no longer pending in the backend', async () => {
+    const harness = createHarness({ holdOperation: () => false });
+    const bluetooth = createBluetoothLab(harness.runtime, harness.scheduler);
+    const peripheral = await bluetooth.createPeripheral(peripheralDefinition());
+    const held = peripheral.characteristic('180f', '2a19').reads.queueHold();
+
+    harness.emit(characteristicEvent('read-1', 'read'));
+    await flushOperations();
+    expect(() => held.waitForRequest()).toThrowError(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          reason: 'held-operation-not-pending',
+        }),
+      }),
+    );
+    expect(() => held.release()).toThrowError(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          reason: 'held-operation-not-pending',
+        }),
+      }),
+    );
+    expect(harness.respondToCharacteristicOperation).not.toHaveBeenCalled();
   });
 });
 
@@ -1266,15 +1430,15 @@ describe('public handle lifecycle', () => {
     const first = deferredOperation<undefined>();
     harness.respondToGattOperation.mockImplementationOnce(() => first.promise);
 
-    harness.emit(connectionEvent('first'));
+    harness.emit(gattEvent('first', 'connection'));
     await flushOperations();
     expect(harness.respondToGattOperation).toHaveBeenCalledOnce();
 
     harness.withCommandBudget.mockRejectedValueOnce(
       new BluetoothTimeoutError('budget expired before invoking the callback'),
     );
-    harness.emit(connectionEvent('expired', 'discovery'));
-    harness.emit(connectionEvent('third', 'discovery'));
+    harness.emit(gattEvent('expired', 'discovery'));
+    harness.emit(gattEvent('third', 'discovery'));
     await flushOperations();
     expect(harness.respondToGattOperation).toHaveBeenCalledOnce();
     expect(peripheral.operations()).toMatchObject([

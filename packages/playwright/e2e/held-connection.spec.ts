@@ -96,7 +96,7 @@ test('held GATT connection resumes an application reconnect', async ({
   await peripheral.disconnect();
   await expect(status).toHaveText('disconnected');
 
-  const held = peripheral.connection.holdNext();
+  const held = peripheral.connection.queueHold();
   await connect(page, bluetooth, peripheral, true);
   await held.waitForRequest();
   await expect(status).toHaveText('connecting');
@@ -107,7 +107,7 @@ test('held GATT connection resumes an application reconnect', async ({
       .filter(({ request }) => request.type === 'connection'),
   ).toHaveLength(1);
   expect(characteristic.operations()).toHaveLength(1);
-  await held.resume();
+  await held.release();
   await expect(status).toHaveText('ready');
   await expect(battery).toHaveText('42');
   expect(
@@ -116,7 +116,7 @@ test('held GATT connection resumes an application reconnect', async ({
       .filter(({ request }) => request.type === 'connection'),
   ).toMatchObject([
     { responseSource: 'default', responseDelivery: 'succeeded' },
-    { responseSource: 'queued', responseDelivery: 'succeeded' },
+    { responseSource: 'held', responseDelivery: 'succeeded' },
   ]);
 });
 
@@ -132,7 +132,7 @@ test('held GATT connection fails natively when the device disconnects', async ({
   await peripheral.disconnect();
   await expect(status).toHaveText('disconnected');
 
-  const held = peripheral.connection.holdNext();
+  const held = peripheral.connection.queueHold();
   await connect(page, bluetooth, peripheral, true);
   await held.waitForRequest();
   await peripheral.disconnect();
@@ -140,7 +140,7 @@ test('held GATT connection fails natively when the device disconnects', async ({
   await expect(status).toHaveText('NetworkError');
   await expect(status).toHaveAttribute('data-connected', 'false');
   await expect(status).toHaveAttribute('data-disconnects', '1');
-  await expect(held.resume()).rejects.toMatchObject({
+  await expect(held.release()).rejects.toMatchObject({
     code: 'BLUETOOTH_CANCELLED',
   });
   expect(
@@ -149,7 +149,7 @@ test('held GATT connection fails natively when the device disconnects', async ({
       .filter(({ request }) => request.type === 'connection'),
   ).toMatchObject([
     { responseSource: 'default', responseDelivery: 'succeeded' },
-    { responseSource: 'queued', responseDelivery: 'failed' },
+    { responseSource: 'held', responseDelivery: 'failed' },
   ]);
 });
 
@@ -163,7 +163,7 @@ test('held GATT connection lets the application show its own timeout', async ({
   await page.getByRole('button', { name: 'Connect' }).evaluate((button) => {
     button.setAttribute('data-timeout', '30000');
   });
-  const held = peripheral.connection.holdNext();
+  const held = peripheral.connection.queueHold();
   await connect(page, bluetooth, peripheral);
   await held.waitForRequest();
   await expect(page.getByTestId('status')).toHaveText('connecting');

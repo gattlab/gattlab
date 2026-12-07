@@ -119,12 +119,12 @@ See [reconnect lifecycle](../../docs/protocol-limitations.md#scripted-disconnect
 ## Hold a reconnect
 
 Scenario 12 uses the same chooser and advertisement sequence after a
-disconnect. Call `peripheral.connection.holdNext()` before opening the second
+disconnect. Call `peripheral.connection.queueHold()` before opening the second
 chooser, then await `held.waitForRequest()` after selecting the peripheral.
 The app stays in `connecting` and still shows the previous value, `87%`. The
 test checks that discovery has not led to a second read. After
-`await held.resume()`, the app reaches `ready` and displays `42%`.
-See [hold a connection response](../../docs/api.md#hold-a-connection-response).
+`await held.release()`, the app reaches `ready` and displays `42%`.
+See [hold a response in flight](../../docs/api.md#hold-a-response-in-flight).
 
 ## Notification boundary
 

@@ -146,33 +146,6 @@ function characteristicInput(
       };
 }
 
-describe('GATT operation interruption observations', () => {
-  it('reports the retained terminal error and respects unsubscription', async () => {
-    const { registry, time } = createRegistry({ terminalLimit: 1 });
-    const { operationId } = registry.register(gattInput('connection'));
-    const listener = vi.fn();
-    const removed = vi.fn();
-    registry.onGattOperationInterrupted(operationId, listener);
-    const unsubscribe = registry.onGattOperationInterrupted(
-      operationId,
-      removed,
-    );
-    unsubscribe();
-    unsubscribe();
-    time.advanceBy(100);
-    registry.onGattOperationInterrupted(operationId, listener);
-    registry.cancel(
-      registry.register(gattInput('connection')).operationId,
-      'other',
-    );
-    await Promise.resolve();
-    expect(listener).toHaveBeenCalledTimes(2);
-    expect(listener.mock.calls[0]?.[0]).toBe(listener.mock.calls[1]?.[0]);
-    expect(listener.mock.calls[0]?.[0]).toBeInstanceOf(BluetoothTimeoutError);
-    expect(removed).not.toHaveBeenCalled();
-  });
-});
-
 function descriptorInput(
   type: 'read' | 'write',
   data: Uint8Array = new Uint8Array([3, 4]),
@@ -355,6 +328,113 @@ describe('PendingOperationRegistry', () => {
     ).rejects.toMatchObject({
       context: { reason: 'settled-operation-id', terminalState: 'completed' },
     });
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it('exempts a held operation from its deadline until a response is requested', async () => {
+    const { time, timeline, registry } = createRegistry();
+    const event = registry.register(characteristicInput('read'));
+    expect(time.pendingDeadlineCount).toBe(1);
+
+    expect(registry.hold(event.operationId)).toBe(true);
+    expect(time.pendingDeadlineCount).toBe(0);
+    time.advanceBy(10_000);
+    expect(registry.size).toBe(1);
+    expect(timeline.snapshot().at(-1)).toMatchObject({
+      type: 'operation-held',
+      operationId: event.operationId,
+      status: 'pending',
+    });
+
+    const delivered = createDeferred();
+    const mutation = vi.fn(() => delivered.promise);
+    const response = registry.respondToCharacteristicOperation(
+      {
+        operationId: event.operationId,
+        type: 'read',
+        result: 'success',
+        data: new Uint8Array([7]),
+      },
+      mutation,
+    );
+    await flushPromiseQueue();
+    // A response restarts the ordinary deadline for its own delivery.
+    expect(time.pendingDeadlineCount).toBe(1);
+    delivered.resolve();
+    await response;
+    expect(mutation).toHaveBeenCalledOnce();
+    expect(registry.size).toBe(0);
+    expect(time.pendingDeadlineCount).toBe(0);
+  });
+
+  it('times out a released held operation whose delivery does not settle', async () => {
+    const { time, registry } = createRegistry();
+    const event = registry.register(gattInput('connection'));
+    expect(registry.hold(event.operationId)).toBe(true);
+    time.advanceBy(500);
+
+    const response = registry.respondToGattOperation(
+      { operationId: event.operationId, type: 'connection', result: 'success' },
+      () => new Promise<void>(() => undefined),
+    );
+    time.advanceBy(100);
+    await expect(response).rejects.toMatchObject({
+      code: 'BLUETOOTH_TIMEOUT',
+      context: { operationId: event.operationId, deadlineMs: 100 },
+    } satisfies Partial<BluetoothTimeoutError>);
+  });
+
+  it('holds only a pending operation, once', async () => {
+    const { time, registry } = createRegistry();
+    expect(registry.hold('test-operation:404')).toBe(false);
+
+    const event = registry.register(characteristicInput('write'));
+    expect(registry.hold(event.operationId)).toBe(true);
+    expect(registry.hold(event.operationId)).toBe(false);
+
+    const responding = registry.register(characteristicInput('read'));
+    const delivered = createDeferred();
+    const response = registry.respondToCharacteristicOperation(
+      {
+        operationId: responding.operationId,
+        type: 'read',
+        result: 'success',
+        data: new Uint8Array(),
+      },
+      () => delivered.promise,
+    );
+    await flushPromiseQueue();
+    expect(registry.hold(responding.operationId)).toBe(false);
+    delivered.resolve();
+    await response;
+
+    const cancelled = registry.register(descriptorInput('read'));
+    registry.cancel(cancelled.operationId, 'test');
+    expect(registry.hold(cancelled.operationId)).toBe(false);
+    expect(registry.cancelAll('test cleanup')).toBe(1);
+    expect(time.pendingDeadlineCount).toBe(0);
+  });
+
+  it('cancels a held operation without sending its response', async () => {
+    const { registry } = createRegistry();
+    const event = registry.register(characteristicInput('read'));
+    registry.hold(event.operationId);
+    expect(
+      registry.cancelForPeripheral(address, 'peripheral-disconnected'),
+    ).toBe(1);
+
+    const mutation = vi.fn(async () => Promise.resolve());
+    await expect(
+      registry.respondToCharacteristicOperation(
+        {
+          operationId: event.operationId,
+          type: 'read',
+          result: 'success',
+          data: new Uint8Array(),
+        },
+        mutation,
+      ),
+    ).rejects.toBeInstanceOf(BluetoothCancelledError);
     expect(mutation).not.toHaveBeenCalled();
   });
 

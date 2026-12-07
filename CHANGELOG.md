@@ -1,8 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** every response queue now has `queueHold()`, which replaces
+  `connection.holdNext()`. A held connection, discovery, read, write,
+  subscription, unsubscription or descriptor operation stays unanswered,
+  without a GattLab deadline, until the test calls `release()` or
+  `releaseError()` with a named HCI or ATT failure. Its journal record has
+  `responseSource: 'held'`. `HeldConnection` and `ConnectionResponseQueue`
+  are removed; use `HeldGattResponse`, `HeldReadResponse` and
+  `HeldAttributeResponse`. See [hold a response in flight](docs/api.md#hold-a-response-in-flight).
+- **Breaking:** the CDP backend's `holdOperation()` replaces
+  `onGattOperationInterrupted()`.
+
 ## 0.1.0-beta.2 — 2026-11-20
 
-- Playwright tests can [hold one GATT connection response](docs/api.md#hold-a-connection-response)
+- Playwright tests can [hold one GATT connection response](docs/api.md#hold-a-response-in-flight)
   while asserting the application's pending state, then resume the connection
   explicitly. The [Vanilla TypeScript sample](examples/vanilla-ts/README.md#hold-a-reconnect)
   demonstrates this with a reconnect.

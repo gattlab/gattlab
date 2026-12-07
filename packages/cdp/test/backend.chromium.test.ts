@@ -277,6 +277,7 @@ async function createBackend(options: {
   readonly flushedSnapshots: BluetoothTimelineEvent[][];
   readonly releaseOrder: string[];
   readonly audit: ResourceAudit;
+  readonly operationDeadlineMs?: number;
 }): Promise<CdpBluetoothBackend> {
   const timeline = createBluetoothTimeline({
     limit: 200,
@@ -302,7 +303,7 @@ async function createBackend(options: {
     timeline,
     clock: { now: () => performance.now() },
     deadlineScheduler: options.audit.scheduler,
-    operationDeadlineMs: 5_000,
+    operationDeadlineMs: options.operationDeadlineMs ?? 5_000,
     promptDeadlineMs: 5_000,
     teardownDeadlineMs: 5_000,
     async flushArtifacts(events) {
@@ -441,6 +442,105 @@ describe('CdpBluetoothBackend real Chromium connection contract', () => {
             .sort(),
         )
         .toEqual(['NetworkError', 'connected']);
+    } finally {
+      try {
+        await backend?.stop();
+      } finally {
+        try {
+          await browser?.close();
+        } finally {
+          await closeApplicationServer(application.server);
+        }
+      }
+    }
+  });
+});
+
+describe('CdpBluetoothBackend real Chromium held operation contract', () => {
+  it('settles the application with a response sent after a held connection outlives its deadline', async () => {
+    const operationDeadlineMs = 500;
+    const definition = validatePeripheralDefinition({
+      address,
+      name: 'GattLab held sensor',
+      services: [{ uuid: serviceUuid, characteristics: [] }],
+    });
+    if (!definition.success) throw new Error('Expected a valid fixture.');
+
+    const application = await startApplicationServer();
+    let browser: Browser | undefined;
+    let backend: CdpBluetoothBackend | undefined;
+    try {
+      browser = await chromium.launch({
+        headless: true,
+        ...(process.platform === 'linux'
+          ? { args: ['--enable-features=WebBluetooth'] }
+          : {}),
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto(application.url);
+      const activeBackend = await createBackend({
+        browser,
+        context,
+        page,
+        flushedSnapshots: [],
+        releaseOrder: [],
+        audit: new ResourceAudit(),
+        operationDeadlineMs,
+      });
+      backend = activeBackend;
+      await activeBackend.addPeripheral(definition.value);
+
+      const prompted = activeBackend.waitForDevicePrompt();
+      await page
+        .getByRole('button', { name: 'Choose teardown sensor' })
+        .click();
+      const prompt = await prompted;
+      await expect
+        .poll(() => prompt.devices)
+        .toEqual([{ id: address, name: '' }]);
+      await prompt.select(address);
+      await expect
+        .poll(() => readSelection(page))
+        .toEqual({ outcome: 'selected' });
+
+      const requested = waitForGattOperation(activeBackend);
+      await page
+        .getByRole('button', { name: 'Connect teardown sensor' })
+        .click();
+      const held = await requested;
+      expect(activeBackend.holdOperation(held.operationId)).toBe(true);
+
+      // Outliving the operation deadline is the behavior under test, so this
+      // one wait is measured in time rather than synchronized on an event.
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, operationDeadlineMs * 2);
+      });
+      expect(
+        activeBackend.timeline
+          .snapshot()
+          .filter(({ operationId }) => operationId === held.operationId)
+          .map(({ type }) => type),
+      ).toEqual(['operation-received', 'operation-pending', 'operation-held']);
+      const readConnection = () =>
+        page.evaluate(
+          () =>
+            (
+              globalThis as unknown as {
+                contractState: {
+                  connection: { outcome: string; errorName?: string };
+                };
+              }
+            ).contractState.connection,
+        );
+      expect(await readConnection()).toEqual({ outcome: 'pending' });
+
+      await activeBackend.respondToGattOperation({
+        operationId: held.operationId,
+        type: 'connection',
+        result: 'success',
+      });
+      await expect.poll(readConnection).toEqual({ outcome: 'connected' });
     } finally {
       try {
         await backend?.stop();

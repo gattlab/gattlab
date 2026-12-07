@@ -88,10 +88,7 @@ advanced escape hatch, and `cancel()`; it never selects by display name.
 
 Peripheral handles use both service and characteristic UUIDs for lookup.
 Their `connection` and `discovery` queues override the default successful
-response once per queued entry. Use `connection.holdNext()` to observe the
-application's waiting state and call `resume()` when the test is ready to
-deliver success. See [hold a connection response](https://github.com/gattlab/gattlab/blob/main/docs/api.md#hold-a-connection-response).
-Characteristic handles expose `reads`,
+response once per queued entry. Characteristic handles expose `reads`,
 `writes`, `subscriptions`, and `unsubscriptions`; descriptor handles expose
 `reads` and `writes`. Reads default to the definition's copied `initialValue`
 (or empty bytes), and the other attribute operations default to success.
@@ -116,6 +113,22 @@ await reconnectPrompt.select(sensor);
 
 Advertising before the new chooser opens is not persistent on the validated
 Chromium baseline. See the [reconnect lifecycle](https://github.com/gattlab/gattlab/blob/main/docs/protocol-limitations.md#scripted-disconnection-and-reconnection).
+
+To observe the application while an operation is in flight, hold its
+response and settle it when the assertion is done:
+
+```ts
+const held = level.reads.queueHold();
+await page.getByRole('button', { name: 'Read battery' }).click();
+await held.waitForRequest();
+await expect(page.getByTestId('status')).toHaveText('reading');
+await held.release(bytes([87]));
+```
+
+Every response queue offers `queueHold()`; `releaseError()` answers with a
+named ATT or HCI failure instead. GattLab applies no deadline to a held
+operation, so settle every hold, and settle it before `sensor.disconnect()`.
+See [held responses](https://github.com/gattlab/gattlab/blob/main/docs/protocol-limitations.md#held-responses).
 
 Every handle's `operations()` returns a frozen, transport-neutral snapshot
 with defensive payload copies. `operationHistoryLimit` bounds each handle

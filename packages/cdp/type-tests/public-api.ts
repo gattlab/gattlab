@@ -92,14 +92,8 @@ export async function exerciseTerminalIntegration(): Promise<void> {
       record.reason;
     void reason;
   });
-  const stopObserving = backend.onGattOperationInterrupted(
-    'operation:1',
-    (error) => {
-      const code: 'BLUETOOTH_TIMEOUT' | 'BLUETOOTH_CANCELLED' = error.code;
-      void code;
-    },
-  );
-  stopObserving();
+  const held: boolean = backend.holdOperation('operation:1');
+  void held;
   backend.assertUsable('addPeripheral');
   await backend.checkLiveness('waitForDevicePrompt');
   await backend.withCommandBudget('setCentralState', 'cdp', (options) =>

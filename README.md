@@ -83,11 +83,12 @@ Web Bluetooth requires a secure context, so open your application on
 ## What a test can script
 
 - The device chooser: select a peripheral or cancel the prompt.
-- Connection, including success, HCI errors and a response held until
-  `resume()` to test the application's waiting state, plus service discovery.
+- Connection, succeeding or failing with HCI errors, and service discovery.
 - Characteristic and descriptor reads and writes: queued values, ATT errors and
   the recorded bytes and write type of every write.
 - `startNotifications()` and `stopNotifications()` handshakes.
+- Any of these operations held unanswered until the test releases it, to
+  assert the application's waiting state.
 - Adapter state: `powered-on`, `powered-off` or `absent`.
 - Disconnection and reconnection.
 - Operation journals per handle, plus redacted diagnostics attached to failed

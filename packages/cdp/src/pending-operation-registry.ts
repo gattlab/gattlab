@@ -86,6 +86,8 @@ interface PendingOperationRecord {
   readonly interrupt: (interruption: OperationInterruption) => void;
   state: PendingOperationState | TerminalOperationState;
   deadline: OperationDeadline | undefined;
+  /** Exempt from its deadline until a response is requested. */
+  held: boolean;
 }
 
 interface TerminalOperationRecord {
@@ -211,6 +213,7 @@ export class PendingOperationRegistry {
       interrupt: interruption.resolve,
       state: 'pending',
       deadline: undefined,
+      held: false,
     };
 
     this.#timeline.append({
@@ -225,23 +228,7 @@ export class PendingOperationRegistry {
     this.#pendingByKey.set(key, record);
 
     try {
-      const deadline: unknown = this.#deadlineScheduler.schedule(
-        deadlineMs,
-        () => {
-          this.#timeOut(record);
-        },
-      );
-      if (
-        typeof deadline !== 'object' ||
-        deadline === null ||
-        !('cancel' in deadline) ||
-        typeof deadline.cancel !== 'function'
-      ) {
-        throw new TypeError(
-          'Pending operation deadlineScheduler.schedule() must return a cancellable deadline.',
-        );
-      }
-      record.deadline = deadline as OperationDeadline;
+      this.#scheduleDeadline(record);
     } catch (cause) {
       this.#pendingById.delete(operationId);
       this.#pendingByKey.delete(key);
@@ -290,6 +277,30 @@ export class PendingOperationRegistry {
     return this.#respond('descriptor', response, mutation);
   }
 
+  /**
+   * Hold a pending operation that has no response requested yet: its
+   * deadline is cancelled until a response is requested, when a fresh
+   * deadline of the same length starts. GattLab sends nothing for a held
+   * operation, so the caller owns the hold's lifetime. Returns false when the
+   * operation is not pending.
+   */
+  hold(operationId: string): boolean {
+    const record = this.#pendingById.get(operationId);
+    if (record?.state !== 'pending' || record.held) return false;
+    record.deadline?.cancel();
+    record.deadline = undefined;
+    record.held = true;
+    this.#timeline.append({
+      category: operationCategory(record.event),
+      type: 'operation-held',
+      entity: operationEntity(record.event),
+      operationId,
+      status: 'pending',
+      data: operationTimelineData(record),
+    });
+    return true;
+  }
+
   cancel(operationId: string, reason: string): boolean {
     assertCancellationReason(reason);
     const record = this.#pendingById.get(operationId);
@@ -307,35 +318,6 @@ export class PendingOperationRegistry {
 
   cancelAll(reason: string): number {
     return this.#cancelMatching(() => true, reason);
-  }
-
-  onGattOperationInterrupted(
-    operationId: string,
-    listener: (error: BluetoothTimeoutError | BluetoothCancelledError) => void,
-  ): () => void {
-    const pending = this.#pendingById.get(operationId);
-    const terminal = this.#terminalById.get(operationId);
-    if ((pending ?? terminal)?.family !== 'gatt') {
-      throw new BluetoothValidationError(
-        'Expected a known GATT operation id.',
-        {
-          context: { operationId, reason: 'unknown-gatt-operation-id' },
-        },
-      );
-    }
-    let observer: typeof listener | undefined = listener;
-    const interruption =
-      pending?.interruption ?? Promise.resolve({ error: terminal?.error });
-    void interruption
-      .then(({ error }) => {
-        const notify = observer;
-        observer = undefined;
-        if (error !== undefined) notify?.(error);
-      })
-      .catch(() => undefined);
-    return () => {
-      observer = undefined;
-    };
   }
 
   /** Waits until every currently in-flight protocol mutation has settled. */
@@ -410,6 +392,10 @@ export class PendingOperationRegistry {
       );
     }
 
+    if (record.held) {
+      record.held = false;
+      this.#scheduleDeadline(record);
+    }
     record.state = 'responding';
     this.#timeline.append({
       category: operationCategory(record.event),
@@ -502,6 +488,26 @@ export class PendingOperationRegistry {
     return failed
       ? Object.freeze({ state: 'failed', cause: failure[0] })
       : Object.freeze({ state: 'completed' });
+  }
+
+  #scheduleDeadline(record: PendingOperationRecord): void {
+    const deadline: unknown = this.#deadlineScheduler.schedule(
+      record.deadlineMs,
+      () => {
+        this.#timeOut(record);
+      },
+    );
+    if (
+      typeof deadline !== 'object' ||
+      deadline === null ||
+      !('cancel' in deadline) ||
+      typeof deadline.cancel !== 'function'
+    ) {
+      throw new TypeError(
+        'Pending operation deadlineScheduler.schedule() must return a cancellable deadline.',
+      );
+    }
+    record.deadline = deadline as OperationDeadline;
   }
 
   #timeOut(record: PendingOperationRecord): void {

@@ -4,7 +4,10 @@ import {
   expect,
   test,
   type GattLabFixtureOptions,
-  type HeldConnection,
+  type HeldAttributeResponse,
+  type HeldGattResponse,
+  type HeldReadResponse,
+  type PeripheralHandle,
 } from '../src/index.js';
 
 export const defaultOptions = {} satisfies GattLabFixtureOptions;
@@ -89,13 +92,26 @@ test('public peripheral read contract', async ({ page, bluetooth }) => {
   batteryLevel.operations().push(undefined);
 });
 
-export async function exerciseHeldConnection(
-  held: HeldConnection,
+export async function exerciseHeldResponses(
+  sensor: PeripheralHandle,
 ): Promise<void> {
-  await held.waitForRequest();
-  await held.resume();
+  const connection: HeldGattResponse = sensor.connection.queueHold();
+  await connection.waitForRequest();
+  await connection.releaseError('connection-timeout');
+  const level = sensor.characteristic('180f', '2a19');
+  const read: HeldReadResponse = level.reads.queueHold();
+  await read.waitForRequest();
+  await read.release(bytes([87]));
+  const write: HeldAttributeResponse = level.writes.queueHold();
+  await write.releaseError('write-not-permitted');
   // @ts-expect-error Consumer handles do not expose correlation ids.
-  void held.operationId;
+  void read.operationId;
+  // @ts-expect-error Connection and discovery holds settle with HCI errors.
+  void connection.releaseError('read-not-permitted');
+  // @ts-expect-error Attribute holds settle with ATT errors.
+  void write.releaseError('connection-timeout');
+  // @ts-expect-error Only a held read carries response bytes.
+  void write.release(bytes([1]));
 }
 
 test('internal fixture is hidden', ({

@@ -81,11 +81,6 @@ export interface CdpBluetoothBackendFactoryOptions {
 
 export interface CdpBluetoothBackend extends BluetoothAutomationBackend {
   readonly timeline: BluetoothTimeline;
-  /** Observe the timeout or cancellation of one known GATT operation. */
-  onGattOperationInterrupted(
-    operationId: string,
-    listener: (error: BluetoothTimeoutError | BluetoothCancelledError) => void,
-  ): () => void;
   /** Reject active use after the first terminal transition; identity inspection and stop remain available. */
   assertUsable(operation: string, operationLayer?: CdpOperationLayer): void;
   /** Observe the immutable first terminal record synchronously; unsubscribe is idempotent. */
@@ -113,6 +108,8 @@ export interface CdpBluetoothBackend extends BluetoothAutomationBackend {
     timeout: BluetoothTimeoutError,
     deadlineKind?: 'application-operation' | 'prompt',
   ): Promise<never>;
+  /** Exempt one pending operation from its diagnostic deadline until a response is requested for it; sends no protocol command and returns false when the operation is no longer pending. */
+  holdOperation(operationId: string): boolean;
   /** Arm the page listener synchronously; wait with the supplied/factory prompt deadline. Stopped, concurrent or invalid-deadline calls throw before returning. */
   waitForDevicePrompt(
     options?: WaitForDevicePromptOptions,
@@ -616,16 +613,6 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
     );
   }
 
-  onGattOperationInterrupted(
-    operationId: string,
-    listener: (error: BluetoothTimeoutError | BluetoothCancelledError) => void,
-  ): () => void {
-    return this.#pendingOperations.onGattOperationInterrupted(
-      operationId,
-      listener,
-    );
-  }
-
   respondToGattOperation(
     response: GattOperationResponse,
     options?: BackendCallOptions,
@@ -642,6 +629,17 @@ class StartedCdpBluetoothBackend implements CdpBluetoothBackend {
           ),
       ),
     );
+  }
+
+  /**
+   * Exempt a pending operation from its diagnostic deadline until a response
+   * is requested for it. Sends no protocol command. Returns false when the
+   * operation is no longer pending.
+   */
+  holdOperation(operationId: string): boolean {
+    this.#lab.assertUsable('holdOperation');
+    this.#lifecycle.assertStarted('holdOperation');
+    return this.#pendingOperations.hold(operationId);
   }
 
   respondToCharacteristicOperation(

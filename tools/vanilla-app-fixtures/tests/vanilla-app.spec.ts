@@ -392,7 +392,7 @@ test.describe.serial('Vanilla JavaScript application', () => {
     await peripheral.disconnect();
     await expect(status).toHaveText('disconnected');
 
-    const held = peripheral.connection.holdNext();
+    const held = peripheral.connection.queueHold();
     const secondPrompt = bluetooth.waitForDevicePrompt();
     await connect.click();
     const prompt = await secondPrompt;
@@ -405,7 +405,7 @@ test.describe.serial('Vanilla JavaScript application', () => {
       io.operations().filter(({ request }) => request.type === 'read'),
     ).toHaveLength(1);
 
-    await held.resume();
+    await held.release();
     await expect(status).toHaveText('ready');
     await expect(battery).toHaveText('42%');
   });
