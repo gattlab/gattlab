@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.3 — 2026-12-07
 
 - **Breaking:** every response queue now has `queueHold()`, which replaces
   `connection.holdNext()`. A held connection, discovery, read, write,
@@ -20,6 +20,9 @@
   `disconnect()` reject with `BLUETOOTH_CONCURRENT_OPERATION`. `holdOperation()`
   takes an optional callback that receives a `CdpOperationInterruption`. See
   [held responses](docs/protocol-limitations.md#held-responses).
+- Development tooling: lint, test and type tooling updates, and audit
+  overrides for `minimatch` and `cross-spawn`. The published packages are
+  unaffected.
 
 ## 0.1.0-beta.2 — 2026-11-20
 
