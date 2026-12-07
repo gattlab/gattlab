@@ -12,6 +12,14 @@
   `HeldAttributeResponse`. See [hold a response in flight](docs/api.md#hold-a-response-in-flight).
 - **Breaking:** the CDP backend's `holdOperation()` replaces
   `onGattOperationInterrupted()`.
+- `peripheral.disconnect()` and lab disposal answer every unanswered
+  operation with an error before they disconnect or disable emulation, so
+  the application's promise rejects instead of waiting. The journal records
+  the answer with `responseDelivery: 'cancelled'` and a `cancellationReason`.
+  An operation that starts while Chromium processes the disconnection makes
+  `disconnect()` reject with `BLUETOOTH_CONCURRENT_OPERATION`. `holdOperation()`
+  takes an optional callback that receives a `CdpOperationInterruption`. See
+  [held responses](docs/protocol-limitations.md#held-responses).
 
 ## 0.1.0-beta.2 — 2026-11-20
 

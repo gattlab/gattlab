@@ -4,6 +4,7 @@ import {
   BluetoothTimeoutError,
   BluetoothValidationError,
   copyBackendBluetoothEvent,
+  type AttErrorName,
   type BackendBluetoothEvent,
   type BluetoothAddress,
   type BluetoothEntityReference,
@@ -15,6 +16,7 @@ import {
   type DiagnosticValue,
   type GattOperationEvent,
   type GattOperationResponse,
+  type HciErrorName,
 } from '@gattlab/core';
 
 type WithoutOperationId<Event> = Event extends BackendBluetoothEvent
@@ -75,6 +77,51 @@ type MutationOutcome =
   | Readonly<{ state: 'failed'; cause: unknown }>
   | Readonly<{ state: 'late' }>;
 
+/**
+ * Error GattLab sends on the application's behalf when it interrupts an
+ * unanswered operation before a scripted disconnection or lab stop.
+ * Chromium otherwise leaves the application promise unsettled.
+ */
+export const interruptionErrors: Readonly<{
+  gatt: 'remote-user-terminated-connection';
+  attribute: 'unlikely-error';
+}> = Object.freeze({
+  gatt: 'remote-user-terminated-connection',
+  attribute: 'unlikely-error',
+});
+
+/** What a hold observer learns when its operation is cancelled. */
+export interface CdpOperationInterruption {
+  readonly reason: string;
+  readonly cause: BluetoothCancelledError;
+  /**
+   * Present when GattLab answered the unanswered operation itself with this
+   * error before disconnecting or stopping. `delivery` is the transport
+   * outcome of that answer; the observer runs only after it is known.
+   * Absent when the operation was not unanswered, so no answer was sent.
+   */
+  readonly response?: Readonly<{
+    error: HciErrorName | AttErrorName;
+    delivery: 'succeeded' | 'failed';
+  }>;
+}
+
+/** Transport outcome of the answer sent for an interrupted operation. */
+export type InterruptionDelivery =
+  | Readonly<{ delivery: 'succeeded' }>
+  | Readonly<{ delivery: 'failed'; reason: string }>;
+
+/**
+ * An unanswered operation interrupted by disconnection or stop. The caller
+ * sends `error` for it and then calls `report` exactly once with the
+ * transport outcome; only then is the hold observer told.
+ */
+export interface InterruptedOperation {
+  readonly event: BackendBluetoothEvent;
+  readonly error: HciErrorName | AttErrorName;
+  readonly report: (outcome: InterruptionDelivery) => void;
+}
+
 interface PendingOperationRecord {
   readonly operationId: string;
   readonly key: string;
@@ -88,6 +135,9 @@ interface PendingOperationRecord {
   deadline: OperationDeadline | undefined;
   /** Exempt from its deadline until a response is requested. */
   held: boolean;
+  /** Claimed by a disconnection that is sending its interruption answer. */
+  interrupting: boolean;
+  onInterrupted: ((interruption: CdpOperationInterruption) => void) | undefined;
 }
 
 interface TerminalOperationRecord {
@@ -214,6 +264,8 @@ export class PendingOperationRegistry {
       state: 'pending',
       deadline: undefined,
       held: false,
+      interrupting: false,
+      onInterrupted: undefined,
     };
 
     this.#timeline.append({
@@ -284,12 +336,19 @@ export class PendingOperationRegistry {
    * operation, so the caller owns the hold's lifetime. Returns false when the
    * operation is not pending.
    */
-  hold(operationId: string): boolean {
+  hold(
+    operationId: string,
+    onInterrupted?: (interruption: CdpOperationInterruption) => void,
+  ): boolean {
+    if (onInterrupted !== undefined && typeof onInterrupted !== 'function') {
+      throw new TypeError('Held operation onInterrupted must be a function.');
+    }
     const record = this.#pendingById.get(operationId);
     if (record?.state !== 'pending' || record.held) return false;
     record.deadline?.cancel();
     record.deadline = undefined;
     record.held = true;
+    record.onInterrupted = onInterrupted;
     this.#timeline.append({
       category: operationCategory(record.event),
       type: 'operation-held',
@@ -305,7 +364,7 @@ export class PendingOperationRegistry {
     assertCancellationReason(reason);
     const record = this.#pendingById.get(operationId);
     if (record === undefined) return false;
-    this.#cancelRecord(record, reason);
+    this.#cancelRecord(record, reason)?.(undefined);
     return true;
   }
 
@@ -318,6 +377,55 @@ export class PendingOperationRegistry {
 
   cancelAll(reason: string): number {
     return this.#cancelMatching(() => true, reason);
+  }
+
+  /**
+   * Claim every unanswered operation of one peripheral so the caller can
+   * answer it before disconnecting. A claimed operation is marked
+   * as having a response in flight, so no other response can race it. The
+   * caller sends `error` and calls `report` once with the transport outcome:
+   * on success the operation is cancelled with `reason` and its hold observer
+   * is told; on failure it returns to pending unchanged (a hold stays held and
+   * can still be settled) and the observer is not told, so the caller can
+   * stop before disconnecting. Operations already answered are not claimed.
+   */
+  claimUnansweredForPeripheral(
+    address: BluetoothAddress,
+    reason: string,
+  ): readonly InterruptedOperation[] {
+    assertCancellationReason(reason);
+    const claims: InterruptedOperation[] = [];
+    for (const record of this.#pendingById.values()) {
+      if (record.state !== 'pending') continue;
+      if (operationEntity(record.event).address !== address) continue;
+      const error =
+        record.family === 'gatt'
+          ? interruptionErrors.gatt
+          : interruptionErrors.attribute;
+      record.state = 'responding';
+      record.interrupting = true;
+      claims.push(
+        Object.freeze({
+          event: record.event,
+          error,
+          report: this.#claimReporter(record, reason, error),
+        }),
+      );
+    }
+    return Object.freeze(claims);
+  }
+
+  /**
+   * Cancel every pending operation and return the unanswered ones with the
+   * error the caller must send for each before stopping.
+   * Operations whose response is already in flight are cancelled but not
+   * returned.
+   */
+  interruptAll(reason: string): Readonly<{
+    cancelled: number;
+    unanswered: readonly InterruptedOperation[];
+  }> {
+    return this.#interruptMatching(() => true, reason);
   }
 
   /** Waits until every currently in-flight protocol mutation has settled. */
@@ -540,13 +648,56 @@ export class PendingOperationRegistry {
     record.interrupt(Object.freeze({ state: 'timed-out', error }));
   }
 
-  #cancelRecord(record: PendingOperationRecord, reason: string): void {
+  #interruptMatching(
+    predicate: (record: PendingOperationRecord) => boolean,
+    reason: string,
+  ): Readonly<{
+    cancelled: number;
+    unanswered: readonly InterruptedOperation[];
+  }> {
+    assertCancellationReason(reason);
+    const matches = [...this.#pendingById.values()].filter(predicate);
+    const unanswered: InterruptedOperation[] = [];
+    for (const record of matches) {
+      if (record.state === 'pending') {
+        const error =
+          record.family === 'gatt'
+            ? interruptionErrors.gatt
+            : interruptionErrors.attribute;
+        const notify = this.#cancelRecord(record, reason, error);
+        unanswered.push(
+          Object.freeze({
+            event: record.event,
+            error,
+            report: this.#interruptionReporter(record, error, notify),
+          }),
+        );
+      } else {
+        this.#cancelRecord(record, reason)?.(undefined);
+      }
+    }
+    return Object.freeze({
+      cancelled: matches.length,
+      unanswered: Object.freeze(unanswered),
+    });
+  }
+
+  /**
+   * Cancel one live record. Returns the hold observer notification, which
+   * the caller runs once the interruption answer (if any) has an outcome;
+   * undefined when the record was already terminal.
+   */
+  #cancelRecord(
+    record: PendingOperationRecord,
+    reason: string,
+    answeredWith?: HciErrorName | AttErrorName,
+  ): ((response: CdpOperationInterruption['response']) => void) | undefined {
     if (
       record.state !== 'pending' &&
       record.state !== 'responding' &&
       record.state !== 'awaiting-deadline'
     ) {
-      return;
+      return undefined;
     }
     const error = new BluetoothCancelledError(
       `Bluetooth ${record.family} ${record.event.type} operation was cancelled: ${reason}.`,
@@ -570,9 +721,89 @@ export class PendingOperationRegistry {
       data: {
         ...operationTimelineData(record),
         cancellationReason: reason,
+        ...(answeredWith === undefined
+          ? {}
+          : { interruptionError: answeredWith }),
       },
     });
     record.interrupt(Object.freeze({ state: 'cancelled', error }));
+    const observer = record.onInterrupted;
+    record.onInterrupted = undefined;
+    return (response) => {
+      if (observer === undefined) return;
+      try {
+        observer(
+          Object.freeze({
+            reason,
+            cause: error,
+            ...(response === undefined ? {} : { response }),
+          }),
+        );
+      } catch {
+        // An observer failure must not stop the remaining cancellations.
+      }
+    };
+  }
+
+  #claimReporter(
+    record: PendingOperationRecord,
+    reason: string,
+    error: HciErrorName | AttErrorName,
+  ): (outcome: InterruptionDelivery) => void {
+    let reported = false;
+    return (outcome) => {
+      if (reported) return;
+      reported = true;
+      // A stop or timeout may have taken the record while the answer was sent.
+      const owned =
+        record.interrupting &&
+        record.state === 'responding' &&
+        this.#pendingById.get(record.operationId) === record;
+      record.interrupting = false;
+      this.#appendInterruptionResponse(record, error, outcome);
+      if (!owned) return;
+      record.state = 'pending';
+      if (outcome.delivery === 'failed') return;
+      this.#cancelRecord(
+        record,
+        reason,
+        error,
+      )?.(Object.freeze({ error, delivery: 'succeeded' as const }));
+    };
+  }
+
+  #appendInterruptionResponse(
+    record: PendingOperationRecord,
+    error: HciErrorName | AttErrorName,
+    outcome: InterruptionDelivery,
+  ): void {
+    this.#timeline.append({
+      category: operationCategory(record.event),
+      type: 'operation-interruption-response',
+      entity: operationEntity(record.event),
+      operationId: record.operationId,
+      status: outcome.delivery,
+      data: {
+        ...operationTimelineData(record),
+        interruptionError: error,
+        ...(outcome.delivery === 'failed' ? { reason: outcome.reason } : {}),
+      },
+    });
+  }
+
+  #interruptionReporter(
+    record: PendingOperationRecord,
+    error: HciErrorName | AttErrorName,
+    notify:
+      ((response: CdpOperationInterruption['response']) => void) | undefined,
+  ): (outcome: InterruptionDelivery) => void {
+    let reported = false;
+    return (outcome) => {
+      if (reported) return;
+      reported = true;
+      this.#appendInterruptionResponse(record, error, outcome);
+      notify?.(Object.freeze({ error, delivery: outcome.delivery }));
+    };
   }
 
   #cancelMatching(
@@ -581,7 +812,8 @@ export class PendingOperationRegistry {
   ): number {
     assertCancellationReason(reason);
     const matches = [...this.#pendingById.values()].filter(predicate);
-    for (const record of matches) this.#cancelRecord(record, reason);
+    for (const record of matches)
+      this.#cancelRecord(record, reason)?.(undefined);
     return matches.length;
   }
 

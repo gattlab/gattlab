@@ -154,6 +154,30 @@ export class CdpDescriptorOperationHandler {
     );
   }
 
+  /**
+   * Answer an operation the registry already interrupted. Returns
+   * false without sending when the descriptor is no longer registered.
+   */
+  async answerInterrupted(
+    event: DescriptorOperationEvent,
+    error: AttErrorName,
+    transport: Pick<CdpTransport<'browser'>, 'send'> = this.#transport,
+  ): Promise<boolean> {
+    const descriptor = this.#entities.getDescriptorByReference(
+      event.descriptor,
+    );
+    if (descriptor === undefined) return false;
+    await transport.send(
+      'BluetoothEmulation.simulateDescriptorOperationResponse',
+      {
+        descriptorId: descriptor.id,
+        type: event.type,
+        code: attErrorCode(error),
+      },
+    );
+    return true;
+  }
+
   #requireDescriptor(value: unknown): RegisteredCdpDescriptor {
     if (typeof value === 'string') {
       const descriptor = this.#entities.getDescriptor(value);

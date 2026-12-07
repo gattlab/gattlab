@@ -22,6 +22,7 @@ export {
   protocolSuccessCode,
 } from './error-codes.js';
 export type { AttErrorCode, HciErrorCode } from './error-codes.js';
+export type { CdpOperationInterruption } from './pending-operation-registry.js';
 export {
   CdpTransport,
   CdpTransportError,

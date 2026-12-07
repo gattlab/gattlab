@@ -30,10 +30,19 @@ import {
   type PeripheralDefinition,
 } from '@gattlab/core';
 
-import type { CdpBluetoothBackend, CdpLabInvalidation } from '@gattlab/cdp';
+import type {
+  CdpBluetoothBackend,
+  CdpLabInvalidation,
+  CdpOperationInterruption,
+} from '@gattlab/cdp';
 
 export type OperationResponseSource = 'queued' | 'default' | 'held';
-export type OperationResponseDelivery = 'succeeded' | 'failed';
+/**
+ * Transport outcome of the response. `cancelled`: a held operation was
+ * interrupted by `disconnect()` or lab stop before the test settled it, and
+ * GattLab answered it with the recorded error itself.
+ */
+export type OperationResponseDelivery = 'succeeded' | 'failed' | 'cancelled';
 
 /**
  * One queued response that holds the matching operation unanswered until the
@@ -107,6 +116,8 @@ export interface PeripheralOperationRecord {
   readonly response: PeripheralOperationResponse;
   readonly responseSource: OperationResponseSource;
   readonly responseDelivery: OperationResponseDelivery;
+  /** Why GattLab interrupted the operation; present with `cancelled`. */
+  readonly cancellationReason?: string;
 }
 
 const defaultGattResponses: Readonly<
@@ -153,6 +164,8 @@ export interface CharacteristicOperationRecord {
   readonly response: CharacteristicOperationResponseSelection;
   readonly responseSource: OperationResponseSource;
   readonly responseDelivery: OperationResponseDelivery;
+  /** Why GattLab interrupted the operation; present with `cancelled`. */
+  readonly cancellationReason?: string;
 }
 
 export interface CharacteristicWrite {
@@ -178,6 +191,8 @@ export interface DescriptorOperationRecord {
   readonly response: DescriptorOperationResponseSelection;
   readonly responseSource: OperationResponseSource;
   readonly responseDelivery: OperationResponseDelivery;
+  /** Why GattLab interrupted the operation; present with `cancelled`. */
+  readonly cancellationReason?: string;
 }
 
 export interface DescriptorWrite {
@@ -312,7 +327,14 @@ interface PendingWait<T> {
 type PreparedOperation = ((
   options: BackendCallOptions,
   assertCommit: () => void,
-) => Promise<void>) & { abort(): void };
+) => Promise<void>) & {
+  abort(): void;
+  /**
+   * Record the response GattLab sent itself when it interrupted the
+   * operation: `cancelled` once the transport accepted it, `failed` if not.
+   */
+  cancel(reason: string, delivery: 'succeeded' | 'failed'): void;
+};
 
 type HeldSelection<T> = Readonly<{
   hold: HeldResponseSlot<T>;
@@ -359,6 +381,8 @@ interface HeldOperation<T> {
   readonly operation: string;
   readonly build: (response: T) => PreparedOperation;
   readonly defaultResponse: () => T;
+  /** The response GattLab sends itself when it interrupts the operation. */
+  readonly errorResponse: (error: HciErrorName | AttErrorName) => T;
 }
 
 /**
@@ -377,6 +401,8 @@ export class HeldResponseSlot<T> {
   #held: HeldOperation<T> | undefined;
   #cancellation: unknown;
   #finished: (() => void) | undefined;
+  /** Disposed while held: the backend stop still reports the interruption. */
+  #awaitingStop = false;
 
   constructor(owner: HandleOwner, label: string) {
     this.#owner = owner;
@@ -399,7 +425,9 @@ export class HeldResponseSlot<T> {
     if (this.#state !== 'queued') return;
     let accepted: boolean;
     try {
-      accepted = backend.holdOperation(operationId);
+      accepted = backend.holdOperation(operationId, (interruption) => {
+        this.#interrupted(interruption);
+      });
     } catch (cause) {
       this.#cancel(cause);
       return;
@@ -495,7 +523,38 @@ export class HeldResponseSlot<T> {
   }
 
   dispose(cause: unknown): void {
-    if (this.#state === 'queued' || this.#state === 'held') this.#cancel(cause);
+    if (this.#state === 'queued') this.#cancel(cause);
+    if (this.#state !== 'held') return;
+    // Handles are disposed before the backend stops. The stop still answers
+    // the held operation and reports it, so the journal, which stays readable
+    // after disposal, keeps the record; only later calls fail with `cause`.
+    this.#state = 'cancelled';
+    this.#cancellation = cause;
+    this.#awaitingStop = true;
+    this.#requests.reject(cause);
+  }
+
+  /**
+   * The backend cancelled the held operation. When it answered the
+   * operation itself, the journal records that response with the transport
+   * outcome: `cancelled` if delivered, `failed` if not. Later settlement
+   * throws the cancellation cause and sends nothing.
+   */
+  #interrupted(interruption: CdpOperationInterruption): void {
+    const held = this.#held;
+    const live = this.#state === 'held' || this.#awaitingStop;
+    if (!live || held === undefined) return;
+    if (interruption.response !== undefined) {
+      held
+        .build(held.errorResponse(interruption.response.error))
+        .cancel(interruption.reason, interruption.response.delivery);
+    }
+    if (this.#awaitingStop) {
+      this.#awaitingStop = false;
+      this.#finish();
+      return;
+    }
+    this.#cancel(interruption.cause);
   }
 
   #cancel(cause: unknown): void {
@@ -1073,6 +1132,8 @@ class PeripheralHandleState {
             source: 'held',
           }),
         defaultResponse: selection.defaultResponse,
+        errorResponse: (error) =>
+          Object.freeze({ result: 'error', error: error as HciErrorName }),
       });
       return undefined;
     }
@@ -1087,7 +1148,10 @@ class PeripheralHandleState {
   ): PreparedOperation {
     const request = Object.freeze({ type: event.type });
     let recorded = false;
-    const record = (delivery: OperationResponseDelivery): void => {
+    const record = (
+      delivery: OperationResponseDelivery,
+      cancellationReason?: string,
+    ): void => {
       if (recorded) return;
       recorded = true;
       this.#journal.append(
@@ -1097,6 +1161,7 @@ class PeripheralHandleState {
           response: selected.response,
           responseSource: selected.source,
           responseDelivery: delivery,
+          ...(cancellationReason === undefined ? {} : { cancellationReason }),
         }),
       );
     };
@@ -1128,6 +1193,9 @@ class PeripheralHandleState {
     return Object.assign(deliver, {
       abort: () => {
         record('failed');
+      },
+      cancel: (reason: string, delivery: 'succeeded' | 'failed') => {
+        record(delivery === 'succeeded' ? 'cancelled' : 'failed', reason);
       },
     });
   }
@@ -1461,6 +1529,12 @@ class CharacteristicHandleState {
             source: 'held',
           }),
         defaultResponse: selection.defaultResponse,
+        errorResponse: (error) =>
+          Object.freeze({
+            type: event.type,
+            result: 'error',
+            error: error as AttErrorName,
+          }),
       });
       return undefined;
     }
@@ -1475,7 +1549,10 @@ class CharacteristicHandleState {
   ): PreparedOperation {
     const request = characteristicRequest(event);
     let recorded = false;
-    const record = (delivery: OperationResponseDelivery): void => {
+    const record = (
+      delivery: OperationResponseDelivery,
+      cancellationReason?: string,
+    ): void => {
       if (recorded) return;
       recorded = true;
       this.#journal.append(
@@ -1485,6 +1562,7 @@ class CharacteristicHandleState {
           response: selected.response,
           responseSource: selected.source,
           responseDelivery: delivery,
+          ...(cancellationReason === undefined ? {} : { cancellationReason }),
         }),
       );
     };
@@ -1513,6 +1591,9 @@ class CharacteristicHandleState {
     return Object.assign(deliver, {
       abort: () => {
         record('failed');
+      },
+      cancel: (reason: string, delivery: 'succeeded' | 'failed') => {
+        record(delivery === 'succeeded' ? 'cancelled' : 'failed', reason);
       },
     });
   }
@@ -1755,6 +1836,12 @@ class DescriptorHandleState {
             source: 'held',
           }),
         defaultResponse: selection.defaultResponse,
+        errorResponse: (error) =>
+          Object.freeze({
+            type: event.type,
+            result: 'error',
+            error: error as AttErrorName,
+          }),
       });
       return undefined;
     }
@@ -1769,7 +1856,10 @@ class DescriptorHandleState {
   ): PreparedOperation {
     const request = descriptorRequest(event);
     let recorded = false;
-    const record = (delivery: OperationResponseDelivery): void => {
+    const record = (
+      delivery: OperationResponseDelivery,
+      cancellationReason?: string,
+    ): void => {
       if (recorded) return;
       recorded = true;
       this.#journal.append(
@@ -1779,6 +1869,7 @@ class DescriptorHandleState {
           response: selected.response,
           responseSource: selected.source,
           responseDelivery: delivery,
+          ...(cancellationReason === undefined ? {} : { cancellationReason }),
         }),
       );
     };
@@ -1811,6 +1902,9 @@ class DescriptorHandleState {
     return Object.assign(deliver, {
       abort: () => {
         record('failed');
+      },
+      cancel: (reason: string, delivery: 'succeeded' | 'failed') => {
+        record(delivery === 'succeeded' ? 'cancelled' : 'failed', reason);
       },
     });
   }

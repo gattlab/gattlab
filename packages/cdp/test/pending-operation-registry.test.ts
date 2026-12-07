@@ -438,6 +438,143 @@ describe('PendingOperationRegistry', () => {
     expect(mutation).not.toHaveBeenCalled();
   });
 
+  it('claims unanswered operations of a peripheral and cancels them only once answered', async () => {
+    const { time, timeline, registry } = createRegistry();
+    const read = registry.register(characteristicInput('read'));
+    const connection = registry.register(gattInput('connection'));
+    const descriptorWrite = registry.register(descriptorInput('write'));
+    const other = registry.register(gattInput('connection', otherAddress));
+    const observed: unknown[] = [];
+    registry.hold(read.operationId, (interruption) => {
+      observed.push(interruption);
+    });
+    registry.hold(connection.operationId, (interruption) => {
+      observed.push(interruption);
+    });
+    registry.hold(other.operationId, () => {
+      observed.push('other');
+    });
+    const delivered = createDeferred();
+    const responding = registry.respondToDescriptorOperation(
+      {
+        operationId: descriptorWrite.operationId,
+        type: 'write',
+        result: 'success',
+      },
+      () => delivered.promise,
+    );
+    await flushPromiseQueue();
+
+    const claims = registry.claimUnansweredForPeripheral(
+      address,
+      'peripheral-disconnected',
+    );
+    // Only unanswered operations of the address are claimed; a response
+    // already in flight is not answered twice.
+    expect(claims).toEqual([
+      { event: read, error: 'unlikely-error', report: expect.any(Function) },
+      {
+        event: connection,
+        error: 'remote-user-terminated-connection',
+        report: expect.any(Function),
+      },
+    ]);
+    expect(Object.isFrozen(claims)).toBe(true);
+    // A claimed operation cannot get a second response while it is answered.
+    await expect(
+      registry.respondToCharacteristicOperation(
+        {
+          operationId: read.operationId,
+          type: 'read',
+          result: 'success',
+          data: new Uint8Array([1]),
+        },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toMatchObject({ context: { reason: 'response-in-flight' } });
+
+    const [readClaim, connectionClaim] = claims;
+    readClaim?.report({ delivery: 'failed', reason: 'Error' });
+    readClaim?.report({ delivery: 'succeeded' });
+    connectionClaim?.report({ delivery: 'succeeded' });
+    // The refused answer leaves the read pending and held, its observer
+    // untold; the delivered one cancels the connection and tells its observer.
+    expect(observed).toEqual([
+      {
+        reason: 'peripheral-disconnected',
+        cause: expect.any(BluetoothCancelledError),
+        response: {
+          error: 'remote-user-terminated-connection',
+          delivery: 'succeeded',
+        },
+      },
+    ]);
+    expect(registry.size).toBe(3);
+    expect(
+      timeline
+        .snapshot()
+        .filter((entry) => entry.type === 'operation-interruption-response')
+        .map((entry) => [entry.status, entry.data?.reason ?? null]),
+    ).toEqual([
+      ['failed', 'Error'],
+      ['succeeded', null],
+    ]);
+    // The refused read can still be completed normally.
+    await registry.respondToCharacteristicOperation(
+      {
+        operationId: read.operationId,
+        type: 'read',
+        result: 'success',
+        data: new Uint8Array([1]),
+      },
+      () => Promise.resolve(),
+    );
+    expect(observed).toHaveLength(1);
+
+    // The disconnection then cancels what remains in flight for the address.
+    expect(
+      registry.cancelForPeripheral(address, 'peripheral-disconnected'),
+    ).toBe(1);
+    await expect(responding).rejects.toBeInstanceOf(BluetoothCancelledError);
+    delivered.resolve();
+
+    // Stop interrupts everything left; its observers learn after the report.
+    registry.register(gattInput('discovery', otherAddress));
+    const stopped = registry.interruptAll('backend-stopping');
+    expect(stopped.cancelled).toBe(2);
+    expect(stopped.unanswered.map(({ error }) => error)).toEqual([
+      'remote-user-terminated-connection',
+      'remote-user-terminated-connection',
+    ]);
+    expect(observed).toHaveLength(1);
+    for (const interrupted of stopped.unanswered) {
+      interrupted.report({ delivery: 'succeeded' });
+    }
+    expect(observed).toEqual([expect.anything(), 'other']);
+    expect(registry.size).toBe(0);
+    await flushPromiseQueue();
+    expect(time.pendingDeadlineCount).toBe(0);
+  });
+
+  it('notifies a hold observer without a response when nothing is sent', () => {
+    const { registry } = createRegistry();
+    const event = registry.register(characteristicInput('write'));
+    const observer = vi.fn(() => {
+      throw new Error('observer failure');
+    });
+    registry.hold(event.operationId, observer);
+    registry.register(descriptorInput('read'));
+    expect(registry.cancelAll('lab-invalidated')).toBe(2);
+    expect(observer).toHaveBeenCalledExactlyOnceWith({
+      reason: 'lab-invalidated',
+      cause: expect.any(BluetoothCancelledError),
+    });
+    expect(registry.size).toBe(0);
+    expect(() =>
+      registry.hold(event.operationId, 'not a function' as never),
+    ).toThrow(TypeError);
+  });
+
   it('reports an entity-rich diagnostic timeout and blocks a late response', async () => {
     const { time, timeline, registry } = createRegistry();
     const timeoutContext = {

@@ -135,6 +135,23 @@ export class CdpGattOperationHandler {
     );
   }
 
+  /**
+   * Answer an operation the registry already interrupted, without
+   * correlation: the record is terminal, so this sends the protocol command
+   * only.
+   */
+  async answerInterrupted(
+    event: GattOperationEvent,
+    error: HciErrorName,
+    transport: Pick<CdpTransport<'browser'>, 'send'> = this.#transport,
+  ): Promise<void> {
+    await transport.send('BluetoothEmulation.simulateGATTOperationResponse', {
+      address: event.peripheral.address,
+      type: event.type,
+      code: hciErrorCode(error),
+    });
+  }
+
   async disconnect(
     address: BluetoothAddress,
     transport: Pick<CdpTransport<'browser'>, 'send'> = this.#transport,

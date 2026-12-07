@@ -26,6 +26,7 @@ import {
   type CdpBackendDeadlineScheduler,
   type CdpBluetoothBackend,
 } from '../src/backend.js';
+import { type CdpOperationInterruption } from '../src/pending-operation-registry.js';
 import { createCdpTransport, type CdpSessionLike } from '../src/transport.js';
 
 const address = normalizeBluetoothAddress('40:40:40:40:40:01');
@@ -457,8 +458,16 @@ describe('CdpBluetoothBackend real Chromium connection contract', () => {
 });
 
 describe('CdpBluetoothBackend real Chromium held operation contract', () => {
-  it('settles the application with a response sent after a held connection outlives its deadline', async () => {
-    const operationDeadlineMs = 500;
+  interface HeldConnectionContext {
+    readonly backend: CdpBluetoothBackend;
+    readonly operation: GattOperationEvent;
+    readConnection(): Promise<{ outcome: string; errorName?: string }>;
+  }
+
+  async function withPendingConnection(
+    operationDeadlineMs: number,
+    body: (context: HeldConnectionContext) => Promise<void>,
+  ): Promise<void> {
     const definition = validatePeripheralDefinition({
       address,
       name: 'GattLab held sensor',
@@ -508,39 +517,22 @@ describe('CdpBluetoothBackend real Chromium held operation contract', () => {
       await page
         .getByRole('button', { name: 'Connect teardown sensor' })
         .click();
-      const held = await requested;
-      expect(activeBackend.holdOperation(held.operationId)).toBe(true);
-
-      // Outliving the operation deadline is the behavior under test, so this
-      // one wait is measured in time rather than synchronized on an event.
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, operationDeadlineMs * 2);
+      const operation = await requested;
+      await body({
+        backend: activeBackend,
+        operation,
+        readConnection: () =>
+          page.evaluate(
+            () =>
+              (
+                globalThis as unknown as {
+                  contractState: {
+                    connection: { outcome: string; errorName?: string };
+                  };
+                }
+              ).contractState.connection,
+          ),
       });
-      expect(
-        activeBackend.timeline
-          .snapshot()
-          .filter(({ operationId }) => operationId === held.operationId)
-          .map(({ type }) => type),
-      ).toEqual(['operation-received', 'operation-pending', 'operation-held']);
-      const readConnection = () =>
-        page.evaluate(
-          () =>
-            (
-              globalThis as unknown as {
-                contractState: {
-                  connection: { outcome: string; errorName?: string };
-                };
-              }
-            ).contractState.connection,
-        );
-      expect(await readConnection()).toEqual({ outcome: 'pending' });
-
-      await activeBackend.respondToGattOperation({
-        operationId: held.operationId,
-        type: 'connection',
-        result: 'success',
-      });
-      await expect.poll(readConnection).toEqual({ outcome: 'connected' });
     } finally {
       try {
         await backend?.stop();
@@ -552,6 +544,71 @@ describe('CdpBluetoothBackend real Chromium held operation contract', () => {
         }
       }
     }
+  }
+
+  it('settles the application with a response sent after a held connection outlives its deadline', async () => {
+    const operationDeadlineMs = 500;
+    await withPendingConnection(
+      operationDeadlineMs,
+      async ({ backend, operation, readConnection }) => {
+        expect(backend.holdOperation(operation.operationId)).toBe(true);
+
+        // Outliving the operation deadline is the behavior under test, so this
+        // one wait is measured in time rather than synchronized on an event.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, operationDeadlineMs * 2);
+        });
+        expect(
+          backend.timeline
+            .snapshot()
+            .filter(({ operationId }) => operationId === operation.operationId)
+            .map(({ type }) => type),
+        ).toEqual([
+          'operation-received',
+          'operation-pending',
+          'operation-held',
+        ]);
+        expect(await readConnection()).toEqual({ outcome: 'pending' });
+
+        await backend.respondToGattOperation({
+          operationId: operation.operationId,
+          type: 'connection',
+          result: 'success',
+        });
+        await expect.poll(readConnection).toEqual({ outcome: 'connected' });
+      },
+    );
+  });
+
+  it('answers a held connection with an error before disconnecting and reports the interruption', async () => {
+    await withPendingConnection(
+      5_000,
+      async ({ backend, operation, readConnection }) => {
+        const interruptions: CdpOperationInterruption[] = [];
+        expect(
+          backend.holdOperation(operation.operationId, (interruption) => {
+            interruptions.push(interruption);
+          }),
+        ).toBe(true);
+        expect(await readConnection()).toEqual({ outcome: 'pending' });
+
+        await backend.disconnect(address);
+
+        await expect
+          .poll(readConnection)
+          .toEqual({ outcome: 'rejected', errorName: 'NetworkError' });
+        expect(interruptions).toMatchObject([
+          {
+            reason: 'peripheral-disconnected',
+            cause: { code: 'BLUETOOTH_CANCELLED' },
+            response: {
+              error: 'remote-user-terminated-connection',
+              delivery: 'succeeded',
+            },
+          },
+        ]);
+      },
+    );
   });
 });
 

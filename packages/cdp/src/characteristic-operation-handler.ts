@@ -163,6 +163,30 @@ export class CdpCharacteristicOperationHandler {
     );
   }
 
+  /**
+   * Answer an operation the registry already interrupted. Returns
+   * false without sending when the characteristic is no longer registered.
+   */
+  async answerInterrupted(
+    event: CharacteristicOperationEvent,
+    error: AttErrorName,
+    transport: Pick<CdpTransport<'browser'>, 'send'> = this.#transport,
+  ): Promise<boolean> {
+    const characteristic = this.#entities.getCharacteristicByReference(
+      event.characteristic,
+    );
+    if (characteristic === undefined) return false;
+    await transport.send(
+      'BluetoothEmulation.simulateCharacteristicOperationResponse',
+      {
+        characteristicId: characteristic.id,
+        type: event.type,
+        code: attErrorCode(error),
+      },
+    );
+    return true;
+  }
+
   #requireCharacteristic(value: unknown): RegisteredCdpCharacteristic {
     if (typeof value === 'string') {
       const characteristic = this.#entities.getCharacteristic(value);

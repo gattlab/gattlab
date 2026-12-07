@@ -177,13 +177,26 @@ connection held for twice its operation deadline still connects the
 application when the success response is finally sent. No contract test covers
 much longer holds, so keep each hold as short as the assertion needs.
 
-`peripheral.disconnect()` cancels the peripheral's pending operations,
-including a held one, without answering the application, and a later
-`release()` rejects with `BLUETOOTH_CANCELLED`. For a held connection the
-pinned Chromium rejects `gatt.connect()` with `NetworkError`, as described in
-[scripted disconnection](#scripted-disconnection-and-reconnection). GattLab
-does not answer other held operations on disconnect, so settle every hold
-before calling `peripheral.disconnect()`.
+Before `peripheral.disconnect()` sends the disconnection, GattLab answers
+every unanswered operation of that peripheral with an error. Before lab
+disposal disables emulation, it does the same for every peripheral. The
+application sees the resulting `DOMException`, as described in
+[error names](#error-names-and-what-the-application-sees). The end-to-end tests
+show this on the pinned Chromium:
+
+- A held connection rejects `gatt.connect()` with `NetworkError`, without a
+  `gattserverdisconnected` event.
+- A held characteristic read rejects with `NotSupportedError`, both on
+  disconnection and on disposal. After the disconnection, the same handles
+  complete a new connection and read.
+- A held discovery rejects with `NetworkError` on disposal. An unsuccessful
+  discovery does not settle without a disconnection (see
+  [discovery response completion](#discovery-response-completion)), so
+  disposal also disconnects a peripheral whose discovery it answered.
+
+GattLab cannot answer an operation that the application starts while Chromium
+is processing the disconnection. `peripheral.disconnect()` reports it with
+`BLUETOOTH_CONCURRENT_OPERATION` and reason `operation-raced-disconnection`.
 
 ## Simulation fidelity
 
