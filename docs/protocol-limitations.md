@@ -166,6 +166,25 @@ one response results in one successful call and one `NetworkError`.
 For deterministic retries, let the previous attempt settle or explicitly
 disconnect and wait for its outcome before starting another.
 
+## Held responses
+
+`queueHold()` leaves one operation unanswered, and GattLab sends nothing for
+it until the test calls `release()` or `releaseError()`. The held operation is
+exempt from `operationTimeoutMs`; a fresh deadline of the same length starts
+when the response is requested. In the
+[Chromium contract test](../packages/cdp/test/backend.chromium.test.ts), a
+connection held for twice its operation deadline still connects the
+application when the success response is finally sent. No contract test covers
+much longer holds, so keep each hold as short as the assertion needs.
+
+`peripheral.disconnect()` cancels the peripheral's pending operations,
+including a held one, without answering the application, and a later
+`release()` rejects with `BLUETOOTH_CANCELLED`. For a held connection the
+pinned Chromium rejects `gatt.connect()` with `NetworkError`, as described in
+[scripted disconnection](#scripted-disconnection-and-reconnection). GattLab
+does not answer other held operations on disconnect, so settle every hold
+before calling `peripheral.disconnect()`.
+
 ## Simulation fidelity
 
 GattLab exercises the Web Bluetooth behavior of Chromium's virtual adapter. It
