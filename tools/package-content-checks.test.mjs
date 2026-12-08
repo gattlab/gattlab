@@ -60,7 +60,9 @@ async function fixture(t) {
 
 function pack(root, label, selected = members) {
   const file = resolve(root, `${label}.tgz`);
-  const result = spawnSync('tar', ['-czf', file, '-C', root, ...selected], {
+  // A relative archive name keeps GNU tar from reading C:\ as a remote host.
+  const result = spawnSync('tar', ['-czf', `${label}.tgz`, ...selected], {
+    cwd: root,
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
-import { extname, relative, resolve } from 'node:path';
+import { extname, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const applicationExtensions = new Set([
@@ -474,7 +474,8 @@ export async function assertBlazorApplicationBoundary(root) {
   for (const file of files) {
     const source = await readFile(file, 'utf8');
     assertBlazorSourceBoundary(source, file);
-    const local = relative(root, file);
+    // Compare with '/' paths on every platform; Windows separates with '\'.
+    const local = relative(root, file).split(sep).join('/');
     if (['.js', '.mjs', '.ts'].includes(extname(file))) {
       assertBlazorJavaScript(source, file, {
         profile: local === 'wwwroot/bluetooth-profile.js',
