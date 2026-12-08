@@ -13,6 +13,7 @@ import { arch, platform, release, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import {
   packGattLabTarballs,
+  pnpmInvocation,
   runCommand,
 } from '../package-tarball-harness.mjs';
 import { prepareVanillaConsumer } from '../installed-consumers.mjs';
@@ -68,10 +69,13 @@ let summary = {
     arch: arch(),
     kernel: release(),
     node: process.version,
-    pnpm: execFileSync('pnpm', ['--version'], {
-      cwd: repositoryRoot,
-      encoding: 'utf8',
-    }).trim(),
+    pnpm: (() => {
+      const pnpm = pnpmInvocation(['--version']);
+      return execFileSync(pnpm.command, pnpm.args, {
+        cwd: repositoryRoot,
+        encoding: 'utf8',
+      }).trim();
+    })(),
     ...(platform() === 'linux'
       ? { osRelease: await readFile('/etc/os-release', 'utf8') }
       : {}),

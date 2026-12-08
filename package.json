@@ -25,7 +25,7 @@
     "format:check": "prettier . --check",
     "lint": "eslint . --max-warnings 0",
     "packages:smoke": "node tools/package-smoke.mjs",
-    "packages:test": "node --test tools/package-content-checks.test.mjs",
+    "packages:test": "node --test tools/package-content-checks.test.mjs tools/package-tarball-harness.test.mjs",
     "react:build": "node tools/react-build.mjs",
     "react:probe": "pnpm build && pnpm react:build && node tools/react-app-probe.mjs",
     "react:test": "node --test tools/react-*.test.mjs",

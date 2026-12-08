@@ -14,7 +14,8 @@ runs both on Ubuntu 24.04.
 - `pnpm packages:smoke` packs the three packages, checks their contents and
   manifests, runs publint and arethetypeswrong, installs them into a clean
   project without workspace links and compiles it with TypeScript 6.0.3 and
-  5.9.3. `pnpm packages:test` covers the content checks it uses.
+  5.9.3. `pnpm packages:test` covers the content checks and the shared
+  install harness it uses.
 - `pnpm toolchain:smoke` confirms the exact Node.js, pnpm, TypeScript,
   Playwright, protocol and Chromium versions; `pnpm toolchain:test` covers it.
 - `pnpm validation:test` checks that the validation scripts contain every gate
@@ -32,9 +33,10 @@ assertion stays the reported failure. Every server the probe starts must exit.
 
 - `pnpm vanilla:probe` runs the Vanilla TypeScript scenarios three times in a
   row, plus the regression cases. `pnpm vanilla:build` only builds the app.
-- `pnpm react:probe` runs reconnection, chooser cancellation, an ATT read error
-  and a development-mode StrictMode journey against separate production and
-  development builds. `pnpm react:test` runs its fast source checks.
+- `pnpm react:probe` runs reconnection, chooser cancellation, an ATT read
+  error, a development-mode StrictMode journey and a disconnect during a held
+  read against separate production and development builds. `pnpm react:test`
+  runs its fast source checks.
 - `pnpm blazor:probe` runs the published Blazor WebAssembly app.
   `pnpm blazor:test` checks the sample's source and CI wiring, and
   `pnpm blazor:validate` adds `dotnet format` verification.
