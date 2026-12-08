@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { basename, dirname, relative, resolve, sep } from 'node:path';
 
 import {
   gattLabPackageDirectories,
@@ -118,12 +118,16 @@ export async function expectedTarballEntries(packageRoot) {
 export async function auditPackedContent({ repositoryRoot, tarballs }) {
   const hashes = {};
   for (const directory of gattLabPackageDirectories) {
-    const tarball = tarballs[directory];
+    // GNU tar reads a drive-letter path such as C:\x.tgz as host:path, so
+    // name the archive relative to its own directory.
+    const tarball = resolve(repositoryRoot, tarballs[directory]);
+    const tarballDirectory = dirname(tarball);
+    const tarballName = basename(tarball);
     const entries = runChecked(
       `${directory} tarball listing`,
       'tar',
-      ['-tzf', tarball],
-      repositoryRoot,
+      ['-tzf', tarballName],
+      tarballDirectory,
     )
       .split('\n')
       .filter(Boolean);
@@ -148,8 +152,8 @@ export async function auditPackedContent({ repositoryRoot, tarballs }) {
     const contentHash = createHash('sha256');
     contentHash.update('gattlab-packed-content-v1\0');
     for (const entry of actual) {
-      const result = spawnSync('tar', ['-xOf', tarball, entry], {
-        cwd: repositoryRoot,
+      const result = spawnSync('tar', ['-xOf', tarballName, entry], {
+        cwd: tarballDirectory,
         maxBuffer: 20 * 1024 * 1024,
       });
       if (result.error) throw result.error;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
-import { extname, normalize, relative, resolve } from 'node:path';
+import { extname, posix, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const sourceExtensions = new Set([
@@ -162,7 +162,10 @@ export function assertReactSharedProfile(source, file) {
     if (
       !ts.isImportDeclaration(statement) ||
       !ts.isStringLiteralLike(statement.moduleSpecifier) ||
-      normalize(statement.moduleSpecifier.text).replace(/\.js$/u, '.ts') !==
+      // Module specifiers always use '/', so normalize them as POSIX paths.
+      posix
+        .normalize(statement.moduleSpecifier.text)
+        .replace(/\.js$/u, '.ts') !==
         '../../vanilla-ts/src/bluetooth-profile.ts'
     )
       continue;
@@ -305,7 +308,8 @@ export async function assertReactApplicationBoundary(root) {
   for (const file of files) {
     const source = await readFile(file, 'utf8');
     assertReactSourceBoundary(source, file);
-    const local = relative(root, file);
+    // Compare with '/' paths on every platform; Windows separates with '\'.
+    const local = relative(root, file).split(sep).join('/');
     if (local === 'vite.config.ts') continue;
     assert.doesNotMatch(
       source,

@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
@@ -190,12 +190,14 @@ try {
   for (const [directory, expected] of Object.entries(packages)) {
     const tarball = tarballs[directory];
 
+    // GNU tar reads a drive-letter path such as C:\x.tgz as host:path.
+    const tarballPath = resolve(repositoryRoot, tarball);
     const packedManifest = JSON.parse(
       runChecked(
         `${directory} packed manifest`,
         'tar',
-        ['-xOf', tarball, 'package/package.json'],
-        repositoryRoot,
+        ['-xOf', basename(tarballPath), 'package/package.json'],
+        dirname(tarballPath),
       ),
     );
     assert.deepEqual(
