@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import {
   assertCleanGattLabInstall,
   gattLabTarballDependencies,
+  listedFiles,
   offlineConsumerInstallArguments,
   repositoryDevDependency,
   runChecked,
@@ -116,7 +117,7 @@ export async function prepareReactConsumer({
       [compiler.executable, '-p', 'tsconfig.json', '--listFiles'],
       consumerRoot,
     );
-    assertReactSpecCoverage(source.split(/\r?\n/u), consumerRoot);
+    assertReactSpecCoverage(listedFiles(source), consumerRoot);
     compilerChecks.push({ version });
   }
   assertReactCompilerCoverage(compilerChecks);

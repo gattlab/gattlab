@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { access, readFile, realpath, writeFile } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import nodePath, { resolve } from 'node:path';
 
 export const gattLabPackageDirectories = Object.freeze([
   'core',
@@ -96,7 +96,9 @@ export async function assertCleanGattLabInstall({
 export function runCommand(command, args, cwd) {
   const environment = { ...process.env, NO_COLOR: '1' };
   delete environment.FORCE_COLOR;
-  return spawnSync(command, args, {
+  const invocation =
+    command === 'pnpm' ? pnpmInvocation(args) : { command, args };
+  return spawnSync(invocation.command, invocation.args, {
     cwd,
     encoding: 'utf8',
     env: environment,
@@ -143,7 +145,44 @@ export function offlineConsumerInstallArguments(consumerRoot, repositoryRoot) {
   ];
 }
 
-function isInside(parent, candidate) {
-  const path = relative(resolve(parent), resolve(candidate));
-  return path !== '' && path !== '..' && !path.startsWith(`..${sep}`);
+// On Windows pnpm is a `pnpm.cmd` shim, which spawn() cannot start without a
+// shell. Under a pnpm script, npm_execpath names the running pnpm itself.
+export function pnpmInvocation(
+  args,
+  {
+    platform = process.platform,
+    environment = process.env,
+    nodeExecutable = process.execPath,
+  } = {},
+) {
+  const running = environment.npm_execpath;
+  if (
+    platform !== 'win32' ||
+    running === undefined ||
+    !/^pnpm(?:\.(?:exe|c?js))?$/iu.test(nodePath.win32.basename(running))
+  )
+    return { command: 'pnpm', args };
+  return /\.c?js$/iu.test(running)
+    ? { command: nodeExecutable, args: [running, ...args] }
+    : { command: running, args };
+}
+
+// `tsc --listFiles` prints '/'-separated paths; resolving them makes them
+// comparable with resolve() paths on Windows as well.
+export function listedFiles(output, path = nodePath) {
+  return output
+    .split(/\r?\n/u)
+    .filter((line) => line !== '')
+    .map((file) => path.resolve(file));
+}
+
+export function isInside(parent, candidate, path = nodePath) {
+  const location = path.relative(path.resolve(parent), path.resolve(candidate));
+  // Across Windows drives relative() returns an absolute path: not inside.
+  return (
+    location !== '' &&
+    location !== '..' &&
+    !location.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(location)
+  );
 }

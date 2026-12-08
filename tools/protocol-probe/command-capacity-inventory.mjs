@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { relative, resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 // Inventory ordinary handwritten real-browser models, not negative unit fixtures.
@@ -20,7 +20,8 @@ export async function commandCapacityInventory(repositoryRoot) {
     for (const path of await sourceFiles(resolve(repositoryRoot, directory))) {
       if (family === 'cdp' && !path.endsWith('.chromium.test.ts')) continue;
       const source = await readFile(path, 'utf8');
-      const file = relative(repositoryRoot, path);
+      // Recorded profiles use '/' paths on every platform.
+      const file = relative(repositoryRoot, path).split(sep).join('/');
       files.push({
         file,
         sha256: createHash('sha256').update(source).digest('hex'),

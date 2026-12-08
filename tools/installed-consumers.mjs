@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import {
   assertCleanGattLabInstall,
   gattLabTarballDependencies,
+  listedFiles,
   offlineConsumerInstallArguments,
   repositoryDevDependency,
   runChecked,
@@ -95,7 +96,7 @@ export async function prepareVanillaConsumer({
         root,
       );
       if (target === 'consumer') {
-        const files = output.split(/\r?\n/u);
+        const files = listedFiles(output);
         assertConsumerSpecCoverage(files, consumerRoot);
         assertFixtureFileCoverage(files, fixtureFiles, consumerRoot);
       }
@@ -156,7 +157,7 @@ export async function prepareBlazorConsumer({
       [compiler.executable, '-p', 'tsconfig.json', '--listFiles'],
       consumerRoot,
     );
-    const files = output.split(/\r?\n/u);
+    const files = listedFiles(output);
     assertBlazorSpecCoverage(files, consumerRoot);
     assertFixtureFileCoverage(files, fixtureFiles, consumerRoot);
     checks.push({ version });

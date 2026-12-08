@@ -11,7 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createInterface } from 'node:readline';
@@ -300,7 +300,7 @@ test('Vanilla compiler evidence requires both versions for each executed target'
 test('Vanilla compiler file evidence requires the installed floor and regression specs', () => {
   const consumerRoot = '/tmp/gattlab-compiler-consumer';
   const files = ['vanilla-app.spec.ts', 'vanilla-regression.spec.ts'].map(
-    (spec) => join(consumerRoot, 'tests', spec),
+    (spec) => resolve(consumerRoot, 'tests', spec),
   );
   assertConsumerSpecCoverage(files, consumerRoot);
   for (const missing of files) {
