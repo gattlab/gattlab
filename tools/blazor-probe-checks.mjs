@@ -36,6 +36,7 @@ export const blazorScenarioCases = Object.freeze([
   'E3',
   'E4',
   'E5',
+  'E6',
   'L1',
   'L2a',
   'L2b',

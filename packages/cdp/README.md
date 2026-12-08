@@ -39,7 +39,8 @@ or transport error and attempted-cleanup behavior.
 
 `stop()` is shared and idempotent. It cuts off public events synchronously,
 cancels the pending registry, disposes the prompt controller, removes protocol
-listeners, attempts `DeviceAccess.disable` and `BluetoothEmulation.disable`,
+listeners, answers every operation still waiting for a response with an
+error, attempts `DeviceAccess.disable` and `BluetoothEmulation.disable`,
 detaches both sessions, and then waits for both protocol-response mutations and
 ordinary backend calls under the configured teardown deadline. Deadline expiry
 and every cleanup failure are recorded before artifact flush, lease release,
@@ -55,10 +56,23 @@ whole-lab entity reset. The backend's real Chromium contract separately checks
 that teardown actually sends `BluetoothEmulation.disable` before detaching the
 browser session and that the next sequential backend sees an empty chooser.
 
-`disconnect(address)` cancels every pending operation for that peripheral
-before sending the simulated disconnection command. A response mutation that
-finishes after disconnect or teardown remains terminally cancelled and records
-`operation-late-completion`; it cannot restore the earlier public result.
+`disconnect(address)` cancels every pending operation for that peripheral and
+answers each one still waiting for a response before sending the simulated
+disconnection command: HCI `remote-user-terminated-connection` for a
+connection or discovery, ATT `unlikely-error` for an attribute operation. The
+application's promise rejects instead of waiting for a response that can no
+longer be sent. A response mutation that finishes after disconnect or teardown
+remains terminally cancelled and records `operation-late-completion`; it
+cannot restore the earlier public result.
+
+`holdOperation(operationId, onInterrupted?)` exempts one pending operation from
+its operation deadline until a response is requested for it, and sends no
+protocol command. The Playwright `queueHold()` uses it to keep a response in
+flight. `onInterrupted` runs once if the operation is cancelled and receives a
+`CdpOperationInterruption`. When disconnection or stop interrupts the
+operation unanswered, it runs after GattLab's error answer, and the
+interruption carries that error and its transport delivery. See
+[hold a response in flight](https://github.com/gattlab/gattlab/blob/main/docs/api.md#hold-a-response-in-flight).
 
 Advertisement entries explicitly disclose Chromium's omitted-field workaround
 without recording scan payloads. `appearanceSubstituted` and

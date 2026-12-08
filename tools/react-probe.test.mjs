@@ -19,7 +19,7 @@ import {
 function report() {
   return {
     config: { workers: 1, projects: [{ retries: 0, repeatEach: 1 }] },
-    stats: { expected: 4, unexpected: 0, skipped: 0, flaky: 0 },
+    stats: { expected: 5, unexpected: 0, skipped: 0, flaky: 0 },
     errors: [],
     suites: [
       {

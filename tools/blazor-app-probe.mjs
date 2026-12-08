@@ -35,7 +35,7 @@ try {
   await assertServerProcessesExited(consumerRoot, 1);
   const scenarios = runBlazorSuite(
     'tests/blazor-scenarios.spec.ts',
-    'Blazor E1–E5/L1–L3 scenario suite',
+    'Blazor E1–E6/L1–L3 scenario suite',
   );
   assertBlazorReport(scenarios, blazorScenarioCases);
   await assertServerProcessesExited(consumerRoot, 2);
@@ -69,7 +69,7 @@ try {
     'intentional-blazor-mismatch',
   );
   console.log(
-    `Blazor probe passed: smoke 3/3 and scenarios 9/9 real Chromium tests once (scenario run ${(scenarios.stats.duration / 1000).toFixed(1)} s), 1 expected Razor assertion failure with 4 inspected redacted artifacts, TS 6.0.3 + 5.9.3 strict coverage of all installed tests, configuration and support, three isolated tarballs, published/live profile parity, 3 registered servers exited.`,
+    `Blazor probe passed: smoke 3/3 and scenarios 10/10 real Chromium tests once (scenario run ${(scenarios.stats.duration / 1000).toFixed(1)} s), 1 expected Razor assertion failure with 4 inspected redacted artifacts, TS 6.0.3 + 5.9.3 strict coverage of all installed tests, configuration and support, three isolated tarballs, published/live profile parity, 3 registered servers exited.`,
   );
 } catch (error) {
   primaryError = error;

@@ -61,6 +61,10 @@ disconnects and settles pending work as a `disposed` result.
   the battery value and the write error (`write-error`). E4.
 - **Reconnect** — after a scripted disconnect a new chooser opens and the test
   re-advertises (the hierarchy is restored internally). E5.
+- **Held read** — the test holds the IO read with `io.reads.queueHold()`.
+  Until `held.release(bytes([64]))`, the C# action stays `pending`,
+  **Connect, read, and write** stays disabled and the lifecycle log has the
+  request but no result; the released value then reaches Razor as `64%`. E6.
 - **Rerender panel** stays enabled while an action is pending; the chooser
   continues and no second request starts. L1.
 - **Hide / Show Bluetooth panel** disposes and recreates the panel and its
@@ -102,7 +106,7 @@ use only the public `@gattlab/playwright` API:
   category `chooser`, with no GATT traffic.
 - **B3** — a scripted ATT read error keeps `NotSupportedError`, shows an
   operation error and prevents the write.
-- **E1–E5** and **L1–L3** — the scenarios listed in the previous section.
+- **E1–E6** and **L1–L3** — the scenarios listed in the previous section.
 
 A last test fails a Razor assertion on purpose; the probe checks that this
 assertion stays the reported failure and that four redacted GattLab

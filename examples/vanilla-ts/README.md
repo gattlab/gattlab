@@ -78,7 +78,7 @@ leftover server before removing the temporary project.
 
 The probe runs, with one worker:
 
-1. the twelve scenarios in `tests/vanilla-app.spec.ts` three times in a row
+1. the thirteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
 2. the six regression tests R1–R6 in `tests/vanilla-regression.spec.ts` once;
 3. `tests/artifact-failure.spec.ts`, which fails an assertion on purpose. The
@@ -125,6 +125,18 @@ The app stays in `connecting` and still shows the previous value, `87%`. The
 test checks that discovery has not led to a second read. After
 `await held.release()`, the app reaches `ready` and displays `42%`.
 See [hold a response in flight](../../docs/api.md#hold-a-response-in-flight).
+
+## Hold a subscription
+
+Scenario 13 calls `notification.subscriptions.queueHold()` before clicking
+“Subscribe to notifications”. After `held.waitForRequest()`, the app shows
+`subscribing` and `notification.operations()` is still empty: a held
+operation enters the journal only once it is settled.
+`held.releaseError('unlikely-error')` answers with that ATT error, and the app
+shows `subscription-error` with `NotSupportedError`. A hold applies to one
+operation, so the next subscription gets the default success response. The
+journal records the first with `responseSource: 'held'` and the second with
+`'default'`.
 
 ## Notification boundary
 
