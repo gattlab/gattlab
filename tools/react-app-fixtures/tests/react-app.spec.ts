@@ -206,3 +206,43 @@ test('R4: development StrictMode keeps one native disconnect listener', async ({
   await expect(page.getByTestId('status')).toHaveText('disconnected');
   await expect(page.getByTestId('disconnect-events')).toHaveText('1');
 });
+
+test('R5: a disconnect during a held read rejects the journey instead of leaving it busy', async ({
+  bluetooth,
+  page,
+}) => {
+  await page.goto(production.url);
+  await expect(page.getByTestId('status')).toHaveText('app-ready');
+  const { peripheral, io } = await createProbePeripheral(bluetooth);
+  const held = io.reads.queueHold();
+  const prompted = bluetooth.waitForDevicePrompt();
+  await page.locator('#connect').click();
+  await (await prompted).select(peripheral);
+  await held.waitForRequest();
+  // The session awaits readValue(): it stays busy and blocks repeated clicks.
+  await expect(page.getByTestId('status')).toHaveText('connecting');
+  await expect(page.locator('#connect')).toBeDisabled();
+  await expect(page.locator('#cancel')).toBeDisabled();
+
+  // GattLab answers the held read with an ATT error before it disconnects.
+  await peripheral.disconnect();
+  await expect(page.getByTestId('status')).toHaveText('disconnected');
+  await expect(page.getByTestId('disconnect-events')).toHaveText('1');
+  await expect(page.getByTestId('error-category')).toHaveText('operation');
+  await expect(page.getByTestId('error-name')).toHaveText('NotSupportedError');
+  await expect(page.getByTestId('battery')).toHaveText('--');
+  await expect(page.getByTestId('written')).toHaveText('--');
+  await expect(page.locator('#connect')).toBeEnabled();
+  expect(io.operations()).toEqual([
+    expect.objectContaining({
+      request: { type: 'read' },
+      response: { type: 'read', result: 'error', error: 'unlikely-error' },
+      responseSource: 'held',
+      responseDelivery: 'cancelled',
+      cancellationReason: 'peripheral-disconnected',
+    }),
+  ]);
+  expect(() => held.release(bytes([73]))).toThrowError(
+    expect.objectContaining({ code: 'BLUETOOTH_CANCELLED' }),
+  );
+});

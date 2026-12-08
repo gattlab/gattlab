@@ -127,16 +127,24 @@ pnpm react:probe
 
 `pnpm react:test` runs fast source checks. `pnpm react:probe` installs the
 packed packages into a temporary project, checks every test, config and
-support file with TypeScript 6.0.3 and 5.9.3, and runs four tests once in
+support file with TypeScript 6.0.3 and 5.9.3, and runs five tests once in
 Chromium:
 
 - **R1** reconnects to the same peripheral and renders two readings, 73 and 42;
 - **R2** cancels the chooser from both actions without any GATT traffic;
 - **R3** shows a scripted ATT read error and never writes or renders success;
 - **R4** checks that development-mode StrictMode keeps a single native
-  disconnect listener.
+  disconnect listener;
+- **R5** holds the read with `io.reads.queueHold()`. While it is held, the
+  session shows `connecting` and both buttons stay disabled.
+  `peripheral.disconnect()` first answers the held read with ATT
+  `unlikely-error`, so the session records `NotSupportedError` and then shows
+  `disconnected` instead of staying busy. The journal records the read with
+  `responseDelivery: 'cancelled'` and
+  `cancellationReason: 'peripheral-disconnected'`; a later `held.release()`
+  throws `BLUETOOTH_CANCELLED`.
 
-A fifth test expects `74%` on purpose and fails; the probe checks that this
+A sixth test expects `74%` on purpose and fails; the probe checks that this
 assertion stays the reported failure and that redacted GattLab attachments are
 produced. Every server the tests start must exit. The
 [test file](../../tools/react-app-fixtures/tests/react-app.spec.ts) shows the

@@ -243,6 +243,54 @@ test('E5: reconnects through a new chooser after a scripted disconnect', async (
   expect(count(io.operations(), 'read')).toBe(2);
 });
 
+test('E6: a held read keeps the C# action pending until the test releases it', async ({
+  bluetooth,
+  page,
+}) => {
+  await openApplication(page);
+  const { peripheral, io } = await createProbePeripheral(bluetooth);
+  const held = io.reads.queueHold();
+  io.writes.queueSuccess();
+  const prompt = bluetooth.waitForDevicePrompt();
+  await page.locator('#connect').click();
+  await (await prompt).select(peripheral);
+  await held.waitForRequest();
+  // C# still awaits the JavaScript action, so no result has reached Razor.
+  await expect(page.getByTestId('status')).toHaveText('pending');
+  await expect(page.locator('#connect')).toBeDisabled();
+  await expect(lifecycle(page)).toHaveText(['created 1', 'request 1 connect']);
+  expect(io.operations()).toEqual([]);
+
+  await held.release(bytes([64]));
+  await expect(page.getByTestId('status')).toHaveText('ready');
+  await expect(page.getByTestId('battery')).toHaveText('64%');
+  await expect(page.getByTestId('written')).toHaveText('16,32,48');
+  await expectNoError(page);
+  await expect(lifecycle(page)).toHaveText([
+    'created 1',
+    'request 1 connect',
+    'result 1 success',
+  ]);
+  expect(io.operations()).toEqual([
+    expect.objectContaining({
+      request: { type: 'read' },
+      response: { type: 'read', result: 'success', data: bytes([64]) },
+      responseSource: 'held',
+      responseDelivery: 'succeeded',
+    }),
+    expect.objectContaining({
+      request: {
+        type: 'write',
+        data: bytes(writePayload),
+        writeType: 'with-response',
+      },
+      response: { type: 'write', result: 'success' },
+      responseSource: 'queued',
+      responseDelivery: 'succeeded',
+    }),
+  ]);
+});
+
 test('L1: rerendering during the chooser starts no second request', async ({
   bluetooth,
   page,

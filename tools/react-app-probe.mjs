@@ -114,7 +114,7 @@ try {
     `${JSON.stringify(summary, undefined, 2)}\n`,
   );
   console.log(
-    `React probe passed: R1–R4 4/4 once, one worker, no retries/skips, TS 6.0.3 + 5.9.3 full strict fixture coverage, three installed tarballs, live UUID/payload parity, production/development runtime identity, real mode-only negative rejected, intentional wrong-value failure with four inspected redacted artifacts, 3 registered servers exited. Evidence: ${evidenceRoot}`,
+    `React probe passed: R1–R5 5/5 once, one worker, no retries/skips, TS 6.0.3 + 5.9.3 full strict fixture coverage, three installed tarballs, live UUID/payload parity, production/development runtime identity, real mode-only negative rejected, intentional wrong-value failure with four inspected redacted artifacts, 3 registered servers exited. Evidence: ${evidenceRoot}`,
   );
 } catch (error) {
   primaryError = error;
@@ -199,5 +199,5 @@ function describeFailures(report) {
     for (const nested of suite.suites ?? []) visit(nested);
   }
   for (const suite of report.suites ?? []) visit(suite);
-  return `React R1–R4 must exit zero:\n${failures.join('\n')}\n${JSON.stringify(report.errors)}`;
+  return `React R1–R5 must exit zero:\n${failures.join('\n')}\n${JSON.stringify(report.errors)}`;
 }

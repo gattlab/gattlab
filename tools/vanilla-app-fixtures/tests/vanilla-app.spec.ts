@@ -409,4 +409,55 @@ test.describe.serial('Vanilla JavaScript application', () => {
     await expect(status).toHaveText('ready');
     await expect(battery).toHaveText('42%');
   });
+
+  test('13: keeps a held subscription pending, then fails it with a named ATT error', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.goto(application.url);
+    const { peripheral, notification } = await createProbePeripheral(bluetooth);
+    const held = notification.subscriptions.queueHold();
+    const subscribe = page.getByRole('button', {
+      name: 'Subscribe to notifications',
+    });
+    const status = page.getByTestId('status');
+
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await subscribe.click();
+    await (await promptPromise).select(peripheral);
+    await held.waitForRequest();
+    await expect(status).toHaveText('subscribing');
+    // A held operation enters the journal only once it is settled.
+    expect(notification.operations()).toEqual([]);
+
+    await held.releaseError('unlikely-error');
+    await expect(status).toHaveText('subscription-error');
+    await expect(page.getByTestId('error-name')).toHaveText(
+      'NotSupportedError',
+    );
+
+    // The hold applied to one operation; the next subscription succeeds.
+    const retryPromise = bluetooth.waitForDevicePrompt();
+    await subscribe.click();
+    await (await retryPromise).select(peripheral);
+    await expect(status).toHaveText('subscribed');
+    expect(notification.operations()).toEqual([
+      expect.objectContaining({
+        request: { type: 'subscribe-to-notifications' },
+        response: {
+          type: 'subscribe-to-notifications',
+          result: 'error',
+          error: 'unlikely-error',
+        },
+        responseSource: 'held',
+        responseDelivery: 'succeeded',
+      }),
+      expect.objectContaining({
+        request: { type: 'subscribe-to-notifications' },
+        response: { type: 'subscribe-to-notifications', result: 'success' },
+        responseSource: 'default',
+        responseDelivery: 'succeeded',
+      }),
+    ]);
+  });
 });

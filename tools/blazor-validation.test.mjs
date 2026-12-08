@@ -152,7 +152,7 @@ test('skipped/missing/repeated smoke cases cannot claim 3 passing tests', () => 
   assert.throws(() => assertBlazorReport(repeated), /No retries/u);
 });
 
-test('the scenario report requires E1–E5, L1, L2a, L2b and L3 once, in order', () => {
+test('the scenario report requires E1–E6, L1, L2a, L2b and L3 once, in order', () => {
   const report = (titles) => ({
     config: { workers: 1 },
     stats: { expected: titles.length, unexpected: 0, skipped: 0, flaky: 0 },
@@ -169,15 +169,15 @@ test('the scenario report requires E1–E5, L1, L2a, L2b and L3 once, in order',
   assertBlazorReport(report(blazorScenarioCases), blazorScenarioCases);
   assert.throws(
     () => assertBlazorReport(report(blazorSmokeCases), blazorScenarioCases),
-    /All 9 Blazor cases/u,
+    /All 10 Blazor cases/u,
   );
   const withoutL2b = blazorScenarioCases.filter((title) => title !== 'L2b');
   assert.throws(
     () => assertBlazorReport(report(withoutL2b), blazorScenarioCases),
-    /All 9 Blazor cases/u,
+    /All 10 Blazor cases/u,
   );
   const reordered = [...blazorScenarioCases];
-  [reordered[6], reordered[7]] = [reordered[7], reordered[6]];
+  [reordered[7], reordered[8]] = [reordered[8], reordered[7]];
   assert.throws(
     () => assertBlazorReport(report(reordered), blazorScenarioCases),
     /reordered Blazor case L2a/u,

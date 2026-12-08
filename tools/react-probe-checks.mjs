@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { dirname, extname, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
-export const reactCases = Object.freeze(['R1', 'R2', 'R3', 'R4']);
+export const reactCases = Object.freeze(['R1', 'R2', 'R3', 'R4', 'R5']);
 export const reactDevelopmentMarker = 'Download the React DevTools';
 export const reactRequiredFiles = Object.freeze([
   'playwright.config.ts',
@@ -36,7 +36,7 @@ export function assertReactReport(report) {
     for (const child of suite.suites ?? []) visit(child);
   }
   for (const suite of report.suites ?? []) visit(suite);
-  assert.equal(specs.length, 4, 'All four React cases must execute once.');
+  assert.equal(specs.length, 5, 'All five React cases must execute once.');
   for (const [index, spec] of specs.entries()) {
     assert.ok(
       spec.title.startsWith(`${reactCases[index]}:`),
@@ -52,7 +52,7 @@ export function assertReactReport(report) {
   assert.equal(report.config.projects.length, 1);
   assert.equal(report.config.projects[0].retries, 0);
   assert.equal(report.config.projects[0].repeatEach, 1);
-  assert.equal(report.stats.expected, 4);
+  assert.equal(report.stats.expected, 5);
   assert.equal(report.stats.unexpected, 0);
   assert.equal(report.stats.skipped, 0);
   assert.equal(report.stats.flaky, 0);

@@ -243,8 +243,13 @@ interrupted record. Only one operation of a given type can be pending per
 characteristic or descriptor; a second one is rejected as a concurrent
 operation.
 
-The [Vanilla sample](../examples/vanilla-ts/README.md#hold-a-reconnect) holds
-a reconnect to assert its `connecting` state.
+The sample applications assert their own UI around a hold. The
+[Vanilla sample](../examples/vanilla-ts/README.md#hold-a-reconnect) holds a
+reconnect and fails a held subscription with `releaseError()`. The
+[React sample](../examples/react/README.md#tests) disconnects during a held
+read (R5), and the
+[Blazor sample](../examples/blazor-wasm/README.md#test-the-published-application)
+keeps a C# action pending until a held read is released (E6).
 
 ## Normalize bytes and models
 
