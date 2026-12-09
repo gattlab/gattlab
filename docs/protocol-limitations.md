@@ -186,6 +186,12 @@ pinned browser:
   connection operation, answered by the peripheral handle's queues and default
   responses.
 
+The
+[Vanilla sample](../examples/vanilla-ts/README.md#reconnect-to-a-known-device-without-the-chooser)
+runs the whole journey against an application, in its own Playwright project:
+choose and connect once, disconnect, then reconnect from a second page after
+`peripheral.advertise()`.
+
 ## Secondary GATT services
 
 The protocol's `BluetoothEmulation.addService` command cannot mark a service as

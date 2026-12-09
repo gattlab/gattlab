@@ -2,8 +2,9 @@
 
 This sensor console uses HTML, CSS, and strict TypeScript with the real
 `navigator.bluetooth` API. It shows device selection, connection and discovery,
-read/write, cancellation, disconnection and reconnection, adapter availability,
-and subscription/unsubscription. The application contains no test dependency.
+read/write, cancellation, disconnection and reconnection, reconnection to a
+known device without the chooser, adapter availability, and
+subscription/unsubscription. The application contains no test dependency.
 Its tests drive it through the public GattLab fixture, installed from the
 packed packages into a separate project.
 
@@ -80,8 +81,11 @@ The probe runs, with one worker:
 
 1. the thirteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
-2. the six regression tests R1–R6 in `tests/vanilla-regression.spec.ts` once;
-3. `tests/artifact-failure.spec.ts`, which fails an assertion on purpose. The
+2. scenario 14 in `tests/vanilla-known-device.spec.ts` three times in a row, in
+   the `known-device` project, which adds an experimental Chromium switch (see
+   [below](#reconnect-to-a-known-device-without-the-chooser));
+3. the six regression tests R1–R6 in `tests/vanilla-regression.spec.ts` once;
+4. `tests/artifact-failure.spec.ts`, which fails an assertion on purpose. The
    probe checks that this assertion stays the reported failure and that four
    redacted GattLab attachments are produced.
 
@@ -137,6 +141,52 @@ shows `subscription-error` with `NotSupportedError`. A hold applies to one
 operation, so the next subscription gets the default success response. The
 journal records the first with `responseSource: 'held'` and the second with
 `'default'`.
+
+## Reconnect to a known device without the chooser
+
+On load, the application looks for a device the user chose earlier with
+`navigator.bluetooth.getDevices()`. If it finds one, it calls
+`watchAdvertisements()` and shows `watching` under “Known device”. The first
+`advertisementreceived` event shows the RSSI, for example `in range (-42 dBm)`,
+and starts the same connect, read and write journey as the button, without
+`requestDevice()`. The application shows `none` when no device is known, and
+`unsupported` when the browser has no `getDevices()` or the known device no
+`watchAdvertisements()`.
+
+On the pinned Chromium both methods need
+`--enable-experimental-web-platform-features`, which turns on every
+experimental web platform feature. The test config therefore runs scenario 14
+in its own `known-device` project with that switch. The `chromium` project
+ignores the file and keeps the default launch arguments:
+
+```ts
+{
+  name: 'known-device',
+  testMatch: '**/vanilla-known-device.spec.ts',
+  use: {
+    ...use,
+    launchOptions: {
+      args: [
+        ...webBluetoothArgs,
+        '--enable-experimental-web-platform-features',
+      ],
+    },
+  },
+},
+```
+
+Scenario 14 in
+[`vanilla-known-device.spec.ts`](../../tools/vanilla-app-fixtures/tests/vanilla-known-device.spec.ts)
+first awaits `none`, so the lookup on load cannot find the device chosen
+afterwards. It then chooses, connects and reads `87`, and disconnects with
+`peripheral.disconnect()`. For the next visit it opens a second page in the same
+BrowserContext, because the permission belongs to the context and reloading the
+first page would destroy the emulated adapter. That page shows `watching`
+without a chooser. After `peripheral.advertise()` it shows `in range (-42 dBm)`,
+reaches `ready` with `42%`, and the journal holds a second connection and
+discovery. See
+[known devices](../../docs/protocol-limitations.md#known-devices-and-advertisement-watching)
+for what the advertisement event carries on the pinned browser.
 
 ## Notification boundary
 

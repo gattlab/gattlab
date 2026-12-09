@@ -253,6 +253,7 @@ async function copyConsumerFixtures({
     kind === 'vanilla'
       ? [
           'vanilla-app.spec.ts',
+          'vanilla-known-device.spec.ts',
           'vanilla-regression.spec.ts',
           'artifact-failure.spec.ts',
         ]
