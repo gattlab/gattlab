@@ -22,6 +22,7 @@ const battery = requiredElement('[data-testid="battery"]');
 const written = requiredElement('[data-testid="written"]');
 const errorName = requiredElement('[data-testid="error-name"]');
 const errorMessage = requiredElement('[data-testid="error-message"]');
+const knownDevice = requiredElement('[data-testid="known-device"]');
 
 let notificationCharacteristic: BluetoothRemoteGATTCharacteristic | undefined;
 let regressionService: BluetoothRemoteGATTService | undefined;
@@ -42,34 +43,46 @@ function showError(operation: string, error: unknown): void {
     error instanceof Error ? error.message : String(error);
 }
 
-async function chooseDevice(): Promise<BluetoothDevice> {
-  const selected = await navigator.bluetooth.requestDevice({
-    filters: [{ services: [serviceUuid] }],
-  });
-  selected.addEventListener('gattserverdisconnected', () => {
+function trackDisconnection(device: BluetoothDevice): BluetoothDevice {
+  device.addEventListener('gattserverdisconnected', () => {
     regressionService = undefined;
     setStatus('disconnected');
   });
-  return selected;
+  return device;
 }
 
-async function connectAndGetService(): Promise<BluetoothRemoteGATTService> {
-  const selected = await chooseDevice();
-  if (selected.gatt === undefined) {
+async function chooseDevice(): Promise<BluetoothDevice> {
+  return trackDisconnection(
+    await navigator.bluetooth.requestDevice({
+      filters: [{ services: [serviceUuid] }],
+    }),
+  );
+}
+
+async function getService(
+  device: BluetoothDevice,
+): Promise<BluetoothRemoteGATTService> {
+  if (device.gatt === undefined) {
     throw new DOMException(
       'The selected device has no GATT server.',
       'NotSupportedError',
     );
   }
-  const server = await selected.gatt.connect();
+  const server = await device.gatt.connect();
   return server.getPrimaryService(serviceUuid);
 }
 
-requiredElement('#connect').addEventListener('click', async () => {
+async function connectAndGetService(): Promise<BluetoothRemoteGATTService> {
+  return getService(await chooseDevice());
+}
+
+async function readAndWrite(
+  connect: () => Promise<BluetoothRemoteGATTService>,
+): Promise<void> {
   clearError();
   setStatus('connecting');
   try {
-    const service = await connectAndGetService();
+    const service = await connect();
     const characteristic =
       await service.getCharacteristic(ioCharacteristicUuid);
     const value = await characteristic.readValue();
@@ -80,6 +93,45 @@ requiredElement('#connect').addEventListener('click', async () => {
   } catch (error) {
     showError('operation', error);
   }
+}
+
+requiredElement('#connect').addEventListener('click', () => {
+  void readAndWrite(connectAndGetService);
+});
+
+// On a later visit, reconnect to a device the user chose before, without the
+// chooser: wait until it advertises, then connect. getDevices() and
+// watchAdvertisements() are experimental; without them the app only offers
+// the chooser.
+async function reconnectToKnownDevice(): Promise<void> {
+  if (typeof navigator.bluetooth.getDevices !== 'function') {
+    knownDevice.textContent = 'unsupported';
+    return;
+  }
+  const [device] = await navigator.bluetooth.getDevices();
+  if (device === undefined) {
+    knownDevice.textContent = 'none';
+    return;
+  }
+  if (typeof device.watchAdvertisements !== 'function') {
+    knownDevice.textContent = 'unsupported';
+    return;
+  }
+  trackDisconnection(device);
+  device.addEventListener(
+    'advertisementreceived',
+    (event) => {
+      knownDevice.textContent = `in range (${String(event.rssi)} dBm)`;
+      void readAndWrite(() => getService(device));
+    },
+    { once: true },
+  );
+  await device.watchAdvertisements();
+  knownDevice.textContent = 'watching';
+}
+
+void reconnectToKnownDevice().catch((error: unknown) => {
+  showError('known-device', error);
 });
 
 requiredElement('#cancel').addEventListener('click', async () => {

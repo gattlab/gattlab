@@ -32,7 +32,9 @@ confirm that the redacted GattLab attachments are produced and that your own
 assertion stays the reported failure. Every server the probe starts must exit.
 
 - `pnpm vanilla:probe` runs the Vanilla TypeScript scenarios three times in a
-  row, plus the regression cases. `pnpm vanilla:build` only builds the app.
+  row, then the known-device scenario three times in its own Playwright project
+  with `--enable-experimental-web-platform-features`, plus the regression
+  cases. `pnpm vanilla:build` only builds the app.
 - `pnpm react:probe` runs reconnection, chooser cancellation, an ATT read
   error, a development-mode StrictMode journey and a disconnect during a held
   read against separate production and development builds. `pnpm react:test`
