@@ -125,11 +125,66 @@ when the protocol-optional `appearance` or `txPower` field is missing. GattLab
 therefore always sends both and supplies `0` for an omitted value. Explicit
 values, including an explicit zero, are sent unchanged.
 
-The substituted values can reach the application in an advertisement event.
-Appearance `0` means unknown, but a transmit power of `0` is a real 0 dBm, so an
-omitted transmit power looks the same as an explicit zero. The advertisement
-timeline entry records `appearanceSubstituted`, `txPowerSubstituted` and that
-the transmit-power substitution is visible to the application.
+The substituted transmit power can reach the application in an advertisement
+event. A transmit power of `0` is a real 0 dBm, so an omitted transmit power
+looks the same as an explicit zero. The substituted appearance `0` means
+unknown; on the pinned browser no appearance value reaches the application
+(see [known devices](#known-devices-and-advertisement-watching)). The
+advertisement timeline entry records `appearanceSubstituted`,
+`txPowerSubstituted` and that the transmit-power substitution is visible to
+the application.
+
+## Known devices and advertisement watching
+
+`navigator.bluetooth.getDevices()` and `BluetoothDevice.watchAdvertisements()`
+let an application reconnect to a device the user chose earlier, without a new
+chooser. On the pinned browser both are `undefined` unless Chromium is
+launched with `--enable-experimental-web-platform-features`. That switch turns
+on every experimental web platform feature, not only these two methods, so run
+the tests that need it in their own Playwright project and exclude them from
+the others with `testIgnore`:
+
+```ts
+{
+  name: 'known-devices',
+  testMatch: 'known-devices.spec.ts',
+  use: {
+    browserName: 'chromium',
+    launchOptions: {
+      args: [
+        ...(process.platform === 'linux'
+          ? ['--enable-features=WebBluetooth']
+          : []),
+        '--enable-experimental-web-platform-features',
+      ],
+    },
+  },
+},
+```
+
+No other Web Bluetooth switch, such as `WebBluetoothNewPermissionsBackend`, is
+validated. With the experimental switch, the
+[contract test](../packages/playwright/e2e/known-devices.spec.ts) shows on the
+pinned browser:
+
+- `getDevices()` returns nothing until a chooser selection in the same
+  BrowserContext. Every Playwright test has a new context, so the test selects
+  the device through the fixture's chooser first.
+- After the selection, `getDevices()` returns the chosen `BluetoothDevice`
+  object in the same document, and a device with the same `id` in another page
+  of the same context. Use such a page as the application's next visit:
+  reloading or navigating the page that used Web Bluetooth can end the lab (see
+  [document destruction](#document-destruction-and-process-reuse)). Leave that
+  page open; the fixture disposes the lab before the context closes.
+- `watchAdvertisements()` resolves, and `peripheral.advertise()` delivers
+  `advertisementreceived` with the definition's RSSI, transmit power and
+  service UUIDs. Manufacturer data arrives only for company identifiers listed
+  in the `requestDevice()` option `optionalManufacturerData`, as Web Bluetooth
+  specifies. The event's `name` is `null` and its `appearance` is `0xFFC0`
+  ("not present") whatever the advertisement defines.
+- `gatt.connect()` on the known device reaches GattLab as an ordinary
+  connection operation, answered by the peripheral handle's queues and default
+  responses.
 
 ## Secondary GATT services
 

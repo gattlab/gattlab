@@ -12,6 +12,7 @@
 | Windows and other platforms          | Unverified                                 | Not run in CI                                                                     |
 | TypeScript in consumer projects      | 5.9.3 and 6.0.3                            | 6.0.3 and 5.9.3, `strict` with `skipLibCheck: false`                              |
 | Notifications                        | Subscribe/unsubscribe handshakes           | Notification values cannot be injected                                            |
+| Known-device reconnection            | With an experimental launch switch         | `getDevices()`, `watchAdvertisements()`; no advertised name or appearance         |
 | Secondary services, full BLE stack   | Not supported                              | Rejected, never converted to primary services                                     |
 
 ## Browser and Playwright
@@ -24,7 +25,9 @@ version `1.3`, launched with `headless: true`. These values live in the
 On Linux, Chromium needs `--enable-features=WebBluetooth`; the
 [quick start](quick-start.md) shows the configuration. macOS exposes Web
 Bluetooth without the flag. Headed Chromium, browser channels and custom
-executables are not covered.
+executables are not covered. `getDevices()` and `watchAdvertisements()` also
+need `--enable-experimental-web-platform-features`; see
+[known devices](protocol-limitations.md#known-devices-and-advertisement-watching).
 
 The Playwright peer range is an installation contract, not a support claim. It
 lets a project move to a newer Playwright 1.x release without a peer-dependency
