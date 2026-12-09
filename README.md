@@ -90,7 +90,10 @@ Web Bluetooth requires a secure context, so open your application on
 - Any of these operations held unanswered until the test releases it, to
   assert the application's waiting state.
 - Adapter state: `powered-on`, `powered-off` or `absent`.
-- Disconnection and reconnection.
+- Disconnection and reconnection, including reconnection to a known device
+  through `getDevices()` and `watchAdvertisements()` with an experimental
+  Chromium switch (see
+  [known devices](docs/protocol-limitations.md#known-devices-and-advertisement-watching)).
 - Operation journals per handle, plus redacted diagnostics attached to failed
   Playwright tests.
 
