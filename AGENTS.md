@@ -48,6 +48,12 @@ change and preserve existing case identities and functional fixtures.
 
 ## Review and outward actions
 
+Every pull request description follows
+[the template](.github/pull_request_template.md), also when a tool bypasses it,
+for example `gh pr create --body-file`. The Evidence section and the checklists
+are mandatory: tick a box only after checking it, and list every check that
+failed or was not run.
+
 Prepare reviewable changes and evidence before requesting approval. The owner
 controls commits, pushes, tags, releases and registry publication; do not infer
 a later action's approval from an earlier one. Never force-push, rewrite
