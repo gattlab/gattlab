@@ -26,6 +26,7 @@ const knownDevice = requiredElement('[data-testid="known-device"]');
 
 let notificationCharacteristic: BluetoothRemoteGATTCharacteristic | undefined;
 let regressionService: BluetoothRemoteGATTService | undefined;
+let commandCharacteristic: BluetoothRemoteGATTCharacteristic | undefined;
 
 function setStatus(value: string): void {
   status.textContent = value;
@@ -46,6 +47,7 @@ function showError(operation: string, error: unknown): void {
 function trackDisconnection(device: BluetoothDevice): BluetoothDevice {
   device.addEventListener('gattserverdisconnected', () => {
     regressionService = undefined;
+    commandCharacteristic = undefined;
     setStatus('disconnected');
   });
   return device;
@@ -132,6 +134,67 @@ async function reconnectToKnownDevice(): Promise<void> {
 
 void reconnectToKnownDevice().catch((error: unknown) => {
   showError('known-device', error);
+});
+
+// Commands share one queue: a command starts only after the previous one was
+// answered, however fast the user clicks. The other buttons do not use this
+// queue. When a command fails, the app drops the ones waiting behind it, so
+// only a click ever opens the chooser.
+const commandOpcode = 0x43;
+const maxCommand = 0xff;
+const queuedCommands = requiredElement('[data-testid="commands-queued"]');
+const sentCommands = requiredElement('[data-testid="commands-sent"]');
+const waitingCommands: number[] = [];
+const sent: number[] = [];
+let nextCommand = 1;
+let sendingCommands = false;
+
+function showWaitingCommands(): void {
+  queuedCommands.textContent = String(waitingCommands.length);
+}
+
+async function getCommandCharacteristic(): Promise<BluetoothRemoteGATTCharacteristic> {
+  if (commandCharacteristic === undefined) {
+    regressionService ??= await connectAndGetService();
+    commandCharacteristic =
+      await regressionService.getCharacteristic(ioCharacteristicUuid);
+  }
+  return commandCharacteristic;
+}
+
+async function sendCommands(first: number): Promise<void> {
+  sendingCommands = true;
+  clearError();
+  setStatus('sending-command');
+  try {
+    const io = await getCommandCharacteristic();
+    let command: number | undefined = first;
+    while (command !== undefined) {
+      await io.writeValueWithResponse(new Uint8Array([commandOpcode, command]));
+      sent.push(command);
+      sentCommands.textContent = sent.join(',');
+      command = waitingCommands.shift();
+      showWaitingCommands();
+    }
+    setStatus('command-sent');
+  } catch (error) {
+    waitingCommands.length = 0;
+    showWaitingCommands();
+    showError('command', error);
+  } finally {
+    sendingCommands = false;
+  }
+}
+
+requiredElement('#send-command').addEventListener('click', () => {
+  const command = nextCommand;
+  nextCommand = command === maxCommand ? 1 : command + 1;
+  if (sendingCommands) {
+    waitingCommands.push(command);
+    showWaitingCommands();
+  } else {
+    void sendCommands(command);
+  }
 });
 
 requiredElement('#cancel').addEventListener('click', async () => {

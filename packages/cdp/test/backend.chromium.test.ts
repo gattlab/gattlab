@@ -9,6 +9,7 @@ import {
   normalizeBluetoothAddress,
   normalizeBluetoothUuid,
   validatePeripheralDefinition,
+  type BackendBluetoothEvent,
   type BluetoothTimelineEvent,
   type GattOperationEvent,
 } from '@gattlab/core';
@@ -33,6 +34,9 @@ const address = normalizeBluetoothAddress('40:40:40:40:40:01');
 const serviceUuid = normalizeBluetoothUuid(
   '12345678-1234-5678-9abc-def123456b00',
 );
+const characteristicUuid = normalizeBluetoothUuid(
+  '12345678-1234-5678-9abc-def123456b01',
+);
 
 const applicationHtml = `<!doctype html>
 <html lang="en">
@@ -41,11 +45,34 @@ const applicationHtml = `<!doctype html>
   <body>
     <button id="choose" type="button">Choose teardown sensor</button>
     <button id="connect" type="button">Connect teardown sensor</button>
+    <button id="write-twice" type="button">Write teardown sensor twice</button>
     <script>
       window.contractState = {
         selection: { outcome: 'idle' },
         connection: { outcome: 'idle' },
         connectionAttempts: [],
+        writes: [],
+      };
+      // Starts two writes on one characteristic without awaiting the first.
+      document.querySelector('#write-twice').onclick = async () => {
+        const server = await selectedDevice.gatt.connect();
+        const service = await server.getPrimaryService('${serviceUuid}');
+        const characteristic = await service.getCharacteristic(
+          '${characteristicUuid}',
+        );
+        for (const value of [1, 2]) {
+          const attempt = { outcome: 'pending' };
+          window.contractState.writes.push(attempt);
+          characteristic.writeValueWithResponse(new Uint8Array([value])).then(
+            () => {
+              attempt.outcome = 'written';
+            },
+            (error) => {
+              attempt.outcome = 'rejected';
+              attempt.errorName = error.name;
+            },
+          );
+        }
       };
       let selectedDevice;
       document.querySelector('#choose').onclick = async () => {
@@ -444,6 +471,148 @@ describe('CdpBluetoothBackend real Chromium connection contract', () => {
         )
         .toEqual(['NetworkError', 'connected']);
     } finally {
+      try {
+        await backend?.stop();
+      } finally {
+        try {
+          await browser?.close();
+        } finally {
+          await closeApplicationServer(application.server);
+        }
+      }
+    }
+  });
+});
+
+describe('CdpBluetoothBackend real Chromium characteristic contract', () => {
+  it('rejects an overlapping write and settles both application writes with one response', async () => {
+    const definition = validatePeripheralDefinition({
+      address,
+      name: 'GattLab write sensor',
+      services: [
+        {
+          uuid: serviceUuid,
+          characteristics: [
+            { uuid: characteristicUuid, properties: ['write'] },
+          ],
+        },
+      ],
+    });
+    if (!definition.success) throw new Error('Expected a valid fixture.');
+
+    const application = await startApplicationServer();
+    let browser: Browser | undefined;
+    let backend: CdpBluetoothBackend | undefined;
+    let unsubscribe = (): void => undefined;
+    try {
+      browser = await chromium.launch({
+        headless: true,
+        ...(process.platform === 'linux'
+          ? { args: ['--enable-features=WebBluetooth'] }
+          : {}),
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto(application.url);
+      const activeBackend = await createBackend({
+        browser,
+        context,
+        page,
+        flushedSnapshots: [],
+        releaseOrder: [],
+        audit: new ResourceAudit(),
+      });
+      backend = activeBackend;
+      const events: BackendBluetoothEvent[] = [];
+      unsubscribe = activeBackend.onEvent((event) => {
+        events.push(event);
+      });
+      const nextEvent = async (
+        type: BackendBluetoothEvent['type'],
+      ): Promise<BackendBluetoothEvent> => {
+        await expect
+          .poll(() => events.some((event) => event.type === type), {
+            timeout: 5_000,
+          })
+          .toBe(true);
+        const index = events.findIndex((event) => event.type === type);
+        const [event] = events.splice(index, 1);
+        if (event === undefined) throw new Error(`Expected a ${type} event.`);
+        return event;
+      };
+      await activeBackend.addPeripheral(definition.value);
+
+      const prompted = activeBackend.waitForDevicePrompt();
+      await page
+        .getByRole('button', { name: 'Choose teardown sensor' })
+        .click();
+      const prompt = await prompted;
+      await expect
+        .poll(() => prompt.devices)
+        .toEqual([{ id: address, name: '' }]);
+      await prompt.select(address);
+      await expect
+        .poll(() => readSelection(page))
+        .toEqual({ outcome: 'selected' });
+
+      await page
+        .getByRole('button', { name: 'Write teardown sensor twice' })
+        .click();
+      for (const type of ['connection', 'discovery'] as const) {
+        const { operationId } = await nextEvent(type);
+        await activeBackend.respondToGattOperation({
+          operationId,
+          type,
+          result: 'success',
+        });
+      }
+      const first = await nextEvent('write');
+      expect(first).toMatchObject({
+        kind: 'characteristic-operation',
+        data: new Uint8Array([1]),
+      });
+      // Chromium reports the second write while the first is unanswered.
+      await expect
+        .poll(() =>
+          activeBackend.timeline
+            .snapshot()
+            .find(({ type }) => type === 'operation-concurrency-rejected'),
+        )
+        .toMatchObject({
+          data: {
+            pendingOperationId: first.operationId,
+            operationType: 'write',
+          },
+        });
+      const readWrites = () =>
+        page.evaluate(
+          () =>
+            (
+              globalThis as unknown as {
+                contractState: {
+                  writes: readonly { outcome: string; errorName?: string }[];
+                };
+              }
+            ).contractState.writes,
+        );
+      expect(await readWrites()).toEqual([
+        { outcome: 'pending' },
+        { outcome: 'pending' },
+      ]);
+
+      await activeBackend.respondToCharacteristicOperation({
+        operationId: first.operationId,
+        type: 'write',
+        result: 'success',
+      });
+      // CDP addresses the response by characteristic and operation type, so it
+      // also resolves the write GattLab could not register.
+      await expect
+        .poll(readWrites)
+        .toEqual([{ outcome: 'written' }, { outcome: 'written' }]);
+      expect(events.filter(({ type }) => type === 'write')).toEqual([]);
+    } finally {
+      unsubscribe();
       try {
         await backend?.stop();
       } finally {

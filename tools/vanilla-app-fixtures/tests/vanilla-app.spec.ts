@@ -460,4 +460,96 @@ test.describe.serial('Vanilla JavaScript application', () => {
       }),
     ]);
   });
+
+  test('15: queues a second command until the first write is answered', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.goto(application.url);
+    const { peripheral, io } = await createProbePeripheral(bluetooth);
+    // Each hold applies to one write, in order. If the app overlapped the two
+    // writes, the second would never be held and waitForRequest() would fail.
+    const firstWrite = io.writes.queueHold();
+    const secondWrite = io.writes.queueHold();
+    const send = page.getByRole('button', { name: 'Send command' });
+    const queued = page.getByTestId('commands-queued');
+    const sent = page.getByTestId('commands-sent');
+
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await send.click();
+    await (await promptPromise).select(peripheral);
+    await firstWrite.waitForRequest();
+    await send.click();
+    await expect(queued).toHaveText('1');
+    await expect(page.getByTestId('status')).toHaveText('sending-command');
+    await expect(sent).toHaveText('--');
+    // A held operation enters the journal only once it is settled.
+    expect(io.operations()).toEqual([]);
+
+    await firstWrite.release();
+    await secondWrite.waitForRequest();
+    await expect(sent).toHaveText('1');
+    await expect(queued).toHaveText('0');
+
+    await secondWrite.release();
+    await expect(sent).toHaveText('1,2');
+    await expect(page.getByTestId('status')).toHaveText('command-sent');
+    expect(io.operations()).toEqual([
+      expect.objectContaining({
+        request: expect.objectContaining({ data: bytes([0x43, 1]) }),
+        responseSource: 'held',
+      }),
+      expect.objectContaining({
+        request: expect.objectContaining({ data: bytes([0x43, 2]) }),
+        responseSource: 'held',
+      }),
+    ]);
+  });
+
+  test('16: drops the commands waiting behind a failed one', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.goto(application.url);
+    const { peripheral, io } = await createProbePeripheral(bluetooth);
+    const firstWrite = io.writes.queueHold();
+    const send = page.getByRole('button', { name: 'Send command' });
+    const queued = page.getByTestId('commands-queued');
+    const status = page.getByTestId('status');
+
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await send.click();
+    await (await promptPromise).select(peripheral);
+    await firstWrite.waitForRequest();
+    await send.click();
+    await expect(queued).toHaveText('1');
+
+    await firstWrite.releaseError('write-not-permitted');
+    await expect(status).toHaveText('command-error');
+    await expect(page.getByTestId('error-name')).toHaveText(
+      'NotSupportedError',
+    );
+    await expect(queued).toHaveText('0');
+
+    // The next click sends the third command; the second was never written.
+    await send.click();
+    await expect(page.getByTestId('commands-sent')).toHaveText('3');
+    await expect(status).toHaveText('command-sent');
+    expect(io.operations()).toEqual([
+      expect.objectContaining({
+        request: expect.objectContaining({ data: bytes([0x43, 1]) }),
+        response: {
+          type: 'write',
+          result: 'error',
+          error: 'write-not-permitted',
+        },
+        responseSource: 'held',
+      }),
+      expect.objectContaining({
+        request: expect.objectContaining({ data: bytes([0x43, 3]) }),
+        response: { type: 'write', result: 'success' },
+        responseSource: 'default',
+      }),
+    ]);
+  });
 });

@@ -193,6 +193,8 @@ the report also carries a `gattlab-compatibility` annotation marking the run
 - Writes, ATT and HCI errors, adapter states, reconnection and fixture options:
   [`@gattlab/playwright`](../packages/playwright/README.md)
 - Exact error fields and lifecycle rules: [API semantics](api.md)
+- Test patterns such as an application's GATT operation queue:
+  [recipes](recipes.md)
 - Larger applications tested through the installed packages:
   [Vanilla TypeScript](../examples/vanilla-ts/README.md),
   [React](../examples/react/README.md) and
