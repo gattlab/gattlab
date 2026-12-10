@@ -86,7 +86,7 @@ dependency of GattLab or a promise about other framework versions.
   Production and development builds are tested separately, the latter
   including a StrictMode journey.
 - The [Blazor WebAssembly sample](../examples/blazor-wasm/README.md) pins
-  .NET SDK 10.0.401, target `net10.0` and WebAssembly framework 10.0.10 in its
+  .NET SDK 10.0.401, target `net10.0` and WebAssembly framework 10.0.16 in its
   own directory, with locked NuGet restore. .NET is needed only to build that
   sample; `pnpm validate` runs without it.
 

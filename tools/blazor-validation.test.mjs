@@ -69,17 +69,17 @@ test('sample-local SDK/framework/lock pins and consumer strict settings remain e
   assert.match(project, /TargetFramework>net10.0</u);
   assert.match(project, /TreatWarningsAsErrors>true</u);
   assert.match(project, /Nullable>enable</u);
-  assert.match(project, /RuntimeFrameworkVersion>10.0.10</u);
+  assert.match(project, /RuntimeFrameworkVersion>10.0.16</u);
   assert.match(
     project,
-    /Microsoft.AspNetCore.Components.WebAssembly" Version="\[10.0.10\]"/u,
+    /Microsoft.AspNetCore.Components.WebAssembly" Version="\[10.0.16\]"/u,
   );
   assert.doesNotMatch(project, /DevServer|Server|Auto|AOT/u);
   const lock = JSON.parse(await readFile(`${root}/packages.lock.json`, 'utf8'));
   assert.equal(
     lock.dependencies['net10.0']['Microsoft.AspNetCore.Components.WebAssembly']
       .resolved,
-    '10.0.10',
+    '10.0.16',
   );
   const build = await readFile('tools/blazor-build.mjs', 'utf8');
   assert.match(build, /'restore', '--locked-mode'/u);
