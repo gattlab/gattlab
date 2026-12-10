@@ -241,7 +241,8 @@ anything. After disposal they throw `BLUETOOTH_BACKEND_STOPPED` like every
 other handle method, while `operations()` stays readable and includes the
 interrupted record. Only one operation of a given type can be pending per
 characteristic or descriptor; a second one is rejected as a concurrent
-operation.
+operation (see
+[overlapping characteristic operations](protocol-limitations.md#overlapping-characteristic-operations)).
 
 The sample applications assert their own UI around a hold. The
 [Vanilla sample](../examples/vanilla-ts/README.md#hold-a-reconnect) holds a

@@ -259,6 +259,24 @@ GattLab cannot answer an operation that the application starts while Chromium
 is processing the disconnection. `peripheral.disconnect()` reports it with
 `BLUETOOTH_CONCURRENT_OPERATION` and reason `operation-raced-disconnection`.
 
+## Overlapping characteristic operations
+
+GattLab accepts one pending operation of each type per characteristic. If the
+application starts a second write on a characteristic while the first is still
+unanswered, for example held by `queueHold()`, the pinned Chromium still
+reports it. GattLab cannot answer it separately: the diagnostics timeline
+records `operation-concurrency-rejected`, and the journal never records the
+second write. CDP addresses the response by characteristic and operation type,
+so when both are `writeValueWithResponse()` calls, the response to the first
+also resolves the second. The application sees two successful writes while
+GattLab received one; the
+[Chromium contract test](../packages/cdp/test/backend.chromium.test.ts) shows
+this.
+
+Applications usually queue their GATT operations to avoid this. The
+[recipe](recipes.md#test-an-applications-gatt-operation-queue) shows how to
+test such a queue.
+
 ## Simulation fidelity
 
 GattLab exercises the Web Bluetooth behavior of Chromium's virtual adapter. It

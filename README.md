@@ -186,6 +186,7 @@ layering.
 - [`@gattlab/playwright`](packages/playwright/README.md): fixture, handles and
   options
 - [API semantics](docs/api.md) and [troubleshooting](docs/troubleshooting.md)
+- [Recipes](docs/recipes.md): test patterns for common application behavior
 - [Protocol and lifecycle limitations](docs/protocol-limitations.md)
 - [Compatibility and support](docs/compatibility.md)
 - Sample applications tested through the installed packages:

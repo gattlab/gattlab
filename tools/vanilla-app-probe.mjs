@@ -54,8 +54,8 @@ try {
   await assertServerProcessesExited(consumerRoot, 3);
   assert.match(
     repeatedOutput,
-    /\b39 passed\b/u,
-    'The thirteen passing cases must complete three sequential repetitions.',
+    /\b45 passed\b/u,
+    'The fifteen passing cases must complete three sequential repetitions.',
   );
 
   const knownDeviceOutput = runChecked(
@@ -136,7 +136,7 @@ try {
   );
 
   console.log(
-    `Vanilla TypeScript sample probe passed: strict sample and installed scenario and regression checks on TypeScript ${compilerVersions.join(' + ')}, isolated tarball install, 13 scenarios x 3 runs (39 passed), the known-device scenario x 3 runs with the experimental switch (3 passed) and 6 regression tests (6 passed) in real Chromium, and 1 expected assertion failure with 4 inspected redacted artifacts; all 8 registered sample servers exited.`,
+    `Vanilla TypeScript sample probe passed: strict sample and installed scenario and regression checks on TypeScript ${compilerVersions.join(' + ')}, isolated tarball install, 15 scenarios x 3 runs (45 passed), the known-device scenario x 3 runs with the experimental switch (3 passed) and 6 regression tests (6 passed) in real Chromium, and 1 expected assertion failure with 4 inspected redacted artifacts; all 8 registered sample servers exited.`,
   );
 } finally {
   try {

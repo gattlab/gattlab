@@ -31,6 +31,11 @@
         </button>
       </section>
 
+      <section aria-labelledby="command-controls">
+        <h2 id="command-controls">Commands</h2>
+        <button id="send-command" type="button">Send command</button>
+      </section>
+
       <section aria-labelledby="attribute-controls">
         <h2 id="attribute-controls">Attributes on one connection</h2>
         <button id="read-both" type="button" data-testid="read-both">
@@ -71,6 +76,10 @@
         <dd data-testid="battery">--</dd>
         <dt>Written bytes</dt>
         <dd data-testid="written">--</dd>
+        <dt>Queued commands</dt>
+        <dd data-testid="commands-queued">0</dd>
+        <dt>Sent commands</dt>
+        <dd data-testid="commands-sent">--</dd>
         <dt>Battery (two-characteristic read)</dt>
         <dd data-testid="regression-battery">--</dd>
         <dt>Firmware revision</dt>

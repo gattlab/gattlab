@@ -3,7 +3,7 @@
 This sensor console uses HTML, CSS, and strict TypeScript with the real
 `navigator.bluetooth` API. It shows device selection, connection and discovery,
 read/write, cancellation, disconnection and reconnection, reconnection to a
-known device without the chooser, adapter availability, and
+known device without the chooser, a command queue, adapter availability, and
 subscription/unsubscription. The application contains no test dependency.
 Its tests drive it through the public GattLab fixture, installed from the
 packed packages into a separate project.
@@ -79,7 +79,7 @@ leftover server before removing the temporary project.
 
 The probe runs, with one worker:
 
-1. the thirteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
+1. the fifteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
 2. scenario 14 in `tests/vanilla-known-device.spec.ts` three times in a row, in
    the `known-device` project, which adds an experimental Chromium switch (see
@@ -187,6 +187,33 @@ reaches `ready` with `42%`, and the journal holds a second connection and
 discovery. See
 [known devices](../../docs/protocol-limitations.md#known-devices-and-advertisement-watching)
 for what the advertisement event carries on the pinned browser.
+
+## Queue commands
+
+“Send command” writes a two-byte command, `[0x43, n]`, to the IO
+characteristic with response; `n` counts from 1 to 255 and starts over.
+Commands go through one queue in the application: a command starts only after
+the previous command was answered, however fast the user clicks. The other
+buttons do not use this queue. “Queued commands” shows how many wait behind
+the one in flight, and “Sent commands” lists the successful ones. The first
+command opens the chooser and connects; the following ones reuse the
+connection and the characteristic until a disconnection. When a command fails,
+the application drops the ones waiting behind it and keeps the error visible.
+
+Scenario 15 queues two write holds before the first click. After
+`firstWrite.waitForRequest()` it clicks again: the app shows `1` queued and no
+sent command, and the journal is still empty. After `firstWrite.release()` it
+awaits `secondWrite.waitForRequest()`, so the second write reached GattLab only
+after the first was answered. After `secondWrite.release()` the app shows
+`1,2`, and the journal lists both writes in order with `responseSource:
+'held'`. An application that overlapped the writes would fail at
+`secondWrite.waitForRequest()`; see the
+[operation queue recipe](../../docs/recipes.md#test-an-applications-gatt-operation-queue).
+
+Scenario 16 fails the first command with `write-not-permitted` while a second
+one waits. The app shows `command-error` and no queued command. The next click
+sends the third command, and the journal shows that the second was never
+written.
 
 ## Notification boundary
 
