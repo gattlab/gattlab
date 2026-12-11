@@ -337,7 +337,7 @@ export async function assertReactApplicationBoundary(root) {
         `${file}: inline DOM handlers cannot bypass React ownership`,
       );
       for (const script of source.matchAll(
-        /<script\b[^>]*>([\s\S]*?)<\/script\s*>/giu,
+        /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/giu,
       ))
         if (script[1].trim())
           assertReactBrowserSource(script[1], `${file}:inline script`);

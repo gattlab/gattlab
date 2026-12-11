@@ -27,14 +27,17 @@ export function startVanillaApplicationServer({ port = 0 } = {}) {
         return;
       }
       const [fileName, contentType] = asset;
+      // Read first: after the 200 headers, a missing file can't become a 500.
+      const body = await readFile(new URL(fileName, applicationRoot));
       response.writeHead(200, {
         'Cache-Control': 'no-store',
         'Content-Type': contentType,
       });
-      response.end(await readFile(new URL(fileName, applicationRoot)));
+      response.end(body);
     } catch (error) {
+      console.error(error);
       response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end(error instanceof Error ? error.message : String(error));
+      response.end('Internal server error');
     }
   });
 

@@ -334,6 +334,11 @@ test('helpers, inline scripts, C# byte collections and interop shadow paths cann
         /DOM ownership/u,
       ],
       [
+        'wwwroot/index.html',
+        '<script>window.document.querySelector("#status").textContent = "ready";</script\t\n bar>',
+        /DOM ownership/u,
+      ],
+      [
         'Services/Copied.cs',
         'byte[] value = new byte[] { 16, 32, 48 };',
         /numeric byte collection/u,
