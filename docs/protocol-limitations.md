@@ -20,6 +20,9 @@ Bluetooth exposes, and that exception does not carry the ATT or HCI code. On
 the pinned browser, scripted `read-not-permitted` and `unlikely-error`
 characteristic read responses both reach the application as a generic
 `NotSupportedError`, and a `read-not-permitted` descriptor read does the same.
+Every HCI name rejects `gatt.connect()` with `NetworkError`; a
+[contract test](../packages/playwright/e2e/connection-errors.spec.ts) covers
+each name.
 
 Assert the outcome your application shows, and read the exact scripted error
 from the handle's operation journal. A timeline entry records what GattLab
@@ -208,6 +211,11 @@ characteristic and descriptor ids. Registering it again or advertising does
 not restore discovery on its own. GattLab therefore rebuilds the GATT hierarchy from the peripheral
 definition before `peripheral.disconnect()` resolves. Public handles and their
 queued responses stay the same while Chromium's internal ids change.
+
+An application that keeps its `BluetoothDevice` can call `gatt.connect()` again
+after the drop, without a chooser or an advertisement. A
+[contract test](../packages/playwright/e2e/connection-errors.spec.ts) covers
+this, and a [recipe](recipes.md#test-connection-retries-and-backoff) uses it.
 
 A new `requestDevice()` chooser models a fresh scan. Arm and open the chooser
 first, then call `peripheral.advertise()`, then select the same handle. The
