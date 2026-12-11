@@ -87,7 +87,7 @@ class Session implements CdpSessionLike {
     if (held) return held.promise;
     if (method === 'Browser.getVersion')
       return {
-        product: 'HeadlessChrome/159.0.8154.6',
+        product: 'HeadlessChrome/160.0.8195.19',
         protocolVersion: '1.3',
         userAgent: 'test',
       };

@@ -128,8 +128,8 @@ chooser, and the errors your code actually receives. For example, a scripted
 
 ## Limitations
 
-- **Chromium only.** The validated setup is Playwright 1.65.1 with its bundled
-  headless Chromium 159. Other Playwright versions from 1.65.0 run when the
+- **Chromium only.** The validated setup is Playwright 1.66.0 with its bundled
+  headless Chromium 160. Other Playwright versions from 1.65.0 run when the
   browser offers the required protocol domains, but are reported as
   `unverified`. See [compatibility](docs/compatibility.md).
 - **No notification payloads** (see [above](#notifications-are-not-supported)).

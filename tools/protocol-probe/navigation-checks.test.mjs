@@ -487,7 +487,7 @@ function summary() {
           : 'passed',
         cleanupFailureVerified: row.expectedCleanupFailure === true,
         attempts: 1,
-        browserVersion: '159.0.8154.6',
+        browserVersion: '160.0.8195.19',
         observations: observations(row, caseId),
       })),
     ),

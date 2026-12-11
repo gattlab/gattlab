@@ -210,7 +210,7 @@ export async function inspectFailureReport(report, consumerRoot, marker) {
   assert.equal(capabilities.compatibility.status, 'validated');
   assert.equal(
     capabilities.capabilities.browserProduct,
-    'HeadlessChrome/159.0.8154.6',
+    'HeadlessChrome/160.0.8195.19',
   );
 }
 

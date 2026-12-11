@@ -4,8 +4,8 @@ This guide builds a complete example in a few minutes: a small web page that
 reads a battery level over Web Bluetooth, and a Playwright test that drives it
 with a virtual peripheral. No Bluetooth hardware is needed.
 
-GattLab is validated with Playwright 1.65.1 and its bundled headless Chromium
-159.0.8154.6 on Node.js 26.11.1. The packages require Node.js 22 or newer. See
+GattLab is validated with Playwright 1.66.0 and its bundled headless Chromium
+160.0.8195.19 on Node.js 26.11.1. The packages require Node.js 22 or newer. See
 [compatibility](compatibility.md) for other versions and platforms.
 
 ## 1. Create the project

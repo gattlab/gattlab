@@ -126,17 +126,17 @@ test('package compatibility claims stay aligned with executable guards', async (
     '>=1.65.0 <2.0.0',
   );
   for (const claim of [
-    "validatedPlaywrightVersion = '1.65.1'",
-    "validatedBrowserProduct = 'HeadlessChrome/159.0.8154.6'",
-    "validatedBrowserVersion = '159.0.8154.6'",
+    "validatedPlaywrightVersion = '1.66.0'",
+    "validatedBrowserProduct = 'HeadlessChrome/160.0.8195.19'",
+    "validatedBrowserVersion = '160.0.8195.19'",
     "validatedProtocolVersion = '1.3'",
   ]) {
     assert.match(compatibilitySource, new RegExp(escapeRegExp(claim), 'u'));
   }
   for (const claim of [
-    'Playwright 1.65.1',
-    'HeadlessChrome/159.0.8154.6',
-    'browser version `159.0.8154.6`',
+    'Playwright 1.66.0',
+    'HeadlessChrome/160.0.8195.19',
+    'browser version `160.0.8195.19`',
     'CDP protocol version `1.3`',
     '`>=1.65.0 <2.0.0`',
     'TypeScript 5.9.3',

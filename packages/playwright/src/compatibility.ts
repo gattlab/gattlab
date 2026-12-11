@@ -3,9 +3,9 @@ import {
   type BluetoothCapabilities,
 } from '@gattlab/core';
 
-export const validatedPlaywrightVersion = '1.65.1' as const;
-export const validatedBrowserProduct = 'HeadlessChrome/159.0.8154.6' as const;
-export const validatedBrowserVersion = '159.0.8154.6' as const;
+export const validatedPlaywrightVersion = '1.66.0' as const;
+export const validatedBrowserProduct = 'HeadlessChrome/160.0.8195.19' as const;
+export const validatedBrowserVersion = '160.0.8195.19' as const;
 export const validatedProtocolVersion = '1.3' as const;
 export const validatedHeadlessMode =
   'Playwright bundled Chromium headless shell with headless: true' as const;

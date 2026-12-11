@@ -221,7 +221,7 @@ async function writeConsumerProject({
         packageManager,
         dependencies: {
           ...gattLabTarballDependencies(tarballs),
-          '@playwright/test': '1.65.1',
+          '@playwright/test': '1.66.0',
           '@types/node': await repositoryDevDependency(
             repositoryRoot,
             '@types/node',

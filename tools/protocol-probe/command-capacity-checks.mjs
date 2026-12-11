@@ -42,7 +42,7 @@ export function assertCommandCapacity(
         'Every inventory profile/boundary requires one result',
       );
       const entry = matches[0];
-      assert.equal(entry.browserVersion, '159.0.8154.6');
+      assert.equal(entry.browserVersion, '160.0.8195.19');
       assert.ok(entry.observations.length > 0);
       const operations = new Set(
         entry.observations.map(({ operation }) => operation),

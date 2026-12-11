@@ -81,8 +81,8 @@ describe('CdpCapabilityProbe real Chromium contract', () => {
           inspectWebBluetoothEnvironment(page),
       }).probe();
 
-      expect(capabilities.browserProduct).toBe('HeadlessChrome/159.0.8154.6');
-      expect(capabilities.browserVersion).toBe('159.0.8154.6');
+      expect(capabilities.browserProduct).toBe('HeadlessChrome/160.0.8195.19');
+      expect(capabilities.browserVersion).toBe('160.0.8195.19');
       expect(capabilities.protocolVersion).toBe('1.3');
       expect(capabilities.domains).toEqual({
         bluetoothEmulation: true,

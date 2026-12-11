@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Validated browser baseline moved to Playwright 1.66.0 with bundled headless
+  Chromium 160.0.8195.19 (CDP 1.3). The `@gattlab/playwright` peer range is
+  still `>=1.65.0 <2.0.0`; Playwright 1.65.x now runs as `unverified`. See
+  [compatibility](docs/compatibility.md).
+- `@gattlab/cdp` depends on `devtools-protocol` 0.0.1756183 instead of
+  0.0.1674729.
+
 ## 0.1.0-beta.3 — 2026-12-07
 
 - **Breaking:** every response queue now has `queueHold()`, which replaces

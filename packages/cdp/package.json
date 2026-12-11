@@ -35,7 +35,7 @@
   },
   "dependencies": {
     "@gattlab/core": "workspace:*",
-    "devtools-protocol": "0.0.1674729"
+    "devtools-protocol": "0.0.1756183"
   },
   "license": "Apache-2.0",
   "repository": {

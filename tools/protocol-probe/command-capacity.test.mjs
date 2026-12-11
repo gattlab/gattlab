@@ -47,7 +47,7 @@ function fixture() {
     observations: ['cdp', 'playwright'].map((mode) => ({
       profileId: profile.id,
       mode,
-      browserVersion: '159.0.8154.6',
+      browserVersion: '160.0.8195.19',
       observations: [
         mode === 'cdp' ? 'addPeripheral' : 'createPeripheral',
         ...operations,

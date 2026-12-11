@@ -169,7 +169,7 @@ export function assertPublicNavigation(summary) {
     if (scenario.expectedCleanupFailure)
       assert.equal(row.cleanupFailureVerified, true);
     assert.equal(row.attempts, 1, 'No retries qualify');
-    assert.equal(row.browserVersion, '159.0.8154.6');
+    assert.equal(row.browserVersion, '160.0.8195.19');
     assert.ok(row.observations && typeof row.observations === 'object');
     const evidence = row.observations;
     if (scenario.group === 'N10') {

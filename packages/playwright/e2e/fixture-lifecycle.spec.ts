@@ -62,8 +62,8 @@ test('captures real backend teardown in the test-scoped diagnostics buffer', asy
   expect(Object.isFrozen(snapshot.timelines[0]?.events)).toBe(true);
   expect(snapshot.capabilityDiagnostics).toMatchObject({
     capabilities: {
-      browserProduct: 'HeadlessChrome/159.0.8154.6',
-      browserVersion: '159.0.8154.6',
+      browserProduct: 'HeadlessChrome/160.0.8195.19',
+      browserVersion: '160.0.8195.19',
       protocolVersion: '1.3',
     },
     compatibility: { status: 'validated', mismatches: [] },
