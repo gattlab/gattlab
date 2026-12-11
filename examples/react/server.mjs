@@ -26,15 +26,12 @@ const types = {
 const server = createServer(async (request, response) => {
   try {
     const path = decodeURIComponent((request.url ?? '/').split('?')[0]);
-    if (
-      !path.startsWith('/') ||
-      /[\\\0]/u.test(path) ||
-      path.split('/').includes('..')
-    ) {
+    const target = resolve(root, `.${path === '/' ? '/index.html' : path}`);
+    if (!target.startsWith(`${root}${sep}`) || /[\\\0]/u.test(path)) {
       response.writeHead(403).end();
       return;
     }
-    const target = resolve(root, `.${path === '/' ? '/index.html' : path}`);
+    // A symlink inside the build directory can still point outside it.
     const canonical = await realpath(target);
     if (
       !canonical.startsWith(`${root}${sep}`) ||

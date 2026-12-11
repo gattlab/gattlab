@@ -12,7 +12,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { createInterface } from 'node:readline';
 
@@ -481,3 +481,34 @@ test(
     }
   },
 );
+
+test('standalone sample server survives a missing asset and hides the error', async (t) => {
+  const fixture = await mkdtemp(join(tmpdir(), 'gattlab-server-asset-'));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  // Without dist/, as when the server starts before pnpm vanilla:build.
+  for (const asset of ['server.mjs', 'index.html'])
+    await cp(
+      resolve(repositoryRoot, 'examples/vanilla-ts', asset),
+      join(fixture, asset),
+    );
+  const { startVanillaApplicationServer, stopVanillaApplicationServer } =
+    await import(pathToFileURL(join(fixture, 'server.mjs')).href);
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const { server, url } = await startVanillaApplicationServer();
+  t.after(() => {
+    server.closeAllConnections();
+    return stopVanillaApplicationServer(server);
+  });
+
+  const missing = await fetch(new URL('/dist/app.js', url), {
+    signal: AbortSignal.timeout(5_000),
+  });
+  assert.equal(missing.status, 500);
+  assert.equal(await missing.text(), 'Internal server error');
+  assert.equal(logged.mock.callCount(), 1);
+  assert.equal(logged.mock.calls[0].arguments[0].code, 'ENOENT');
+
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  await page.text();
+});

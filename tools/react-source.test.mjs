@@ -214,6 +214,11 @@ test('nested helpers, inline HTML and missing or symlinked required source canno
       /DOM ownership/u,
     ],
     [
+      'index.html',
+      '<script>document.querySelector("#battery").textContent = "73%";</script\t\n bar>',
+      /DOM ownership/u,
+    ],
+    [
       'src/hidden.js',
       'server.getPrimaryService(serviceUuid);',
       /native profile calls/u,

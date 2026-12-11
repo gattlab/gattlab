@@ -499,7 +499,7 @@ export async function assertBlazorApplicationBoundary(root) {
         `${file}: copied numeric byte collection cannot bypass the shared profile`,
       );
       for (const script of source.matchAll(
-        /<script\b[^>]*>([\s\S]*?)<\/script\s*>/giu,
+        /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/giu,
       )) {
         if (script[1].trim())
           assertBlazorJavaScript(script[1], `${file}:inline script`);

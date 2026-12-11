@@ -189,6 +189,9 @@ test('static server isolates each build, serves MIME types and rejects traversal
       '/../secret.js',
       '/%2e%2e/secret.js',
       '/..%2fsecret.js',
+      // Two levels up is where secret.js really is.
+      '/../../secret.js',
+      '/..%2f..%2fsecret.js',
       '/%5c..%5csecret.js',
       '/%00',
       '/escape.js',
