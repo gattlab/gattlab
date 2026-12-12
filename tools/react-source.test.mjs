@@ -218,6 +218,30 @@ test('nested helpers, inline HTML and missing or symlinked required source canno
       '<script>document.querySelector("#battery").textContent = "73%";</script\t\n bar>',
       /DOM ownership/u,
     ],
+    // Browsers end a script only at </script followed by whitespace, '/'
+    // or '>'. These scripts run past </script-x>.
+    [
+      'index.html',
+      '<script>0//</script-x>\ndocument.querySelector("#battery").textContent = "73%";</script>',
+      /DOM ownership/u,
+    ],
+    [
+      'index.html',
+      '<script>0//</script-x>\ndocument.querySelector("#battery").textContent = "73%";',
+      /DOM ownership/u,
+    ],
+    // <script-x> is not a script, so the script starts at <script>.
+    [
+      'index.html',
+      '<script-x>\'</script-x><script>document.querySelector("#battery").textContent = "73%"//\'</script>',
+      /DOM ownership/u,
+    ],
+    // After <!--<script>, browsers skip the first </script>.
+    [
+      'index.html',
+      '<script>0/*<!--<script>*/</script>/\ndocument.querySelector("#battery").textContent = "73%";\n--></script>',
+      /<!--/u,
+    ],
     [
       'src/hidden.js',
       'server.getPrimaryService(serviceUuid);',

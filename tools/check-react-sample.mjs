@@ -24,6 +24,10 @@ const scriptExtensions = new Set([
 const generatedDirectories = new Set(['dist', 'node_modules']);
 const uuidLiteral =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu;
+// Browsers end a tag name only at whitespace, '/' or '>', and run a script
+// without an end tag to the end of the file.
+const inlineScript =
+  /<script(?=[\t\n\f\r />])[^>]*>([\s\S]*?)(?:<\/script(?=[\t\n\f\r />])|$)/giu;
 const forbiddenDomName =
   /^(?:document|querySelector\w*|getElementById|textContent|innerHTML|innerText|outerHTML|insertAdjacent\w*|append|appendChild|replaceChildren|setAttribute|dangerouslySetInnerHTML)$/u;
 const profileNames = ['ioCharacteristicUuid', 'serviceUuid', 'writePayload'];
@@ -336,11 +340,15 @@ export async function assertReactApplicationBoundary(root) {
         /\bon[a-z]+\s*=/iu,
         `${file}: inline DOM handlers cannot bypass React ownership`,
       );
-      for (const script of source.matchAll(
-        /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/giu,
-      ))
+      for (const script of source.matchAll(inlineScript)) {
+        assert.doesNotMatch(
+          script[1],
+          /<!--/u,
+          `${file}: '<!--' in an inline script can hide its end from this check`,
+        );
         if (script[1].trim())
           assertReactBrowserSource(script[1], `${file}:inline script`);
+      }
     }
   }
 }

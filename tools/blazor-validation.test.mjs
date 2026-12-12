@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -228,6 +236,14 @@ test('static server serves plain publish assets, MIME types and rejects source/t
     ]) {
       await writeFile(resolve(root, 'dist/wwwroot', asset), contents);
     }
+    // A directory link: Windows creates junctions without extra privileges.
+    await mkdir(resolve(root, 'private'));
+    await writeFile(resolve(root, 'private/secret.js'), 'not public');
+    await symlink(
+      resolve(root, 'private'),
+      resolve(root, 'dist/wwwroot/linked'),
+      'junction',
+    );
     child = spawn(process.execPath, ['server.mjs'], {
       cwd: root,
       env: { ...process.env, PORT: '0' },
@@ -274,6 +290,7 @@ test('static server serves plain publish assets, MIME types and rejects source/t
       '/_framework/missing.wasm',
       '/%2e%2e%2fProgram.cs',
       '/bluetooth.js.br',
+      '/linked/secret.js',
     ]) {
       const response = await fetch(url + path);
       assert.ok(

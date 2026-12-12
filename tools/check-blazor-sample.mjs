@@ -15,6 +15,10 @@ const applicationExtensions = new Set([
 const generatedDirectories = new Set(['bin', 'obj', 'dist', 'node_modules']);
 const uuidLiteral =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu;
+// Browsers end a tag name only at whitespace, '/' or '>', and run a script
+// without an end tag to the end of the file.
+const inlineScript =
+  /<script(?=[\t\n\f\r />])[^>]*>([\s\S]*?)(?:<\/script(?=[\t\n\f\r />])|$)/giu;
 const forbiddenDomName =
   /^(?:document|querySelector\w*|getElementById|textContent|innerHTML|innerText|outerHTML|insertAdjacent\w*|append|appendChild|replaceChildren|setAttribute|nodeValue|replaceWith|before|after|prepend)$/u;
 
@@ -498,9 +502,12 @@ export async function assertBlazorApplicationBoundary(root) {
         /(?:new\s+(?:(?:byte|int)\s*)?\[\s*\]\s*\{\s*\d|(?:=|return)\s*\[\s*\d|(?:byte|int)\[\]\s+\w+\s*=\s*\{\s*\d)/u,
         `${file}: copied numeric byte collection cannot bypass the shared profile`,
       );
-      for (const script of source.matchAll(
-        /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/giu,
-      )) {
+      for (const script of source.matchAll(inlineScript)) {
+        assert.doesNotMatch(
+          script[1],
+          /<!--/u,
+          `${file}: '<!--' in an inline script can hide its end from this check`,
+        );
         if (script[1].trim())
           assertBlazorJavaScript(script[1], `${file}:inline script`);
       }
