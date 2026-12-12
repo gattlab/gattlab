@@ -4,8 +4,10 @@ This guide builds a complete example in a few minutes: a small web page that
 reads a battery level over Web Bluetooth, and a Playwright test that drives it
 with a virtual peripheral. No Bluetooth hardware is needed.
 
-GattLab is validated with Playwright 1.65.1 and its bundled headless Chromium
-159.0.8154.6 on Node.js 26.11.1. The packages require Node.js 22 or newer. See
+GattLab is validated with Playwright 1.66.0 and its bundled headless Chromium
+160.0.8195.19 on Node.js 26.11.1. The published 0.1.0-beta.3, which this guide
+installs, validates Playwright 1.65.1 with Chromium 159.0.8154.6, so the guide
+pins that version. The packages require Node.js 22 or newer. See
 [compatibility](compatibility.md) for other versions and platforms.
 
 ## 1. Create the project
@@ -15,7 +17,7 @@ mkdir gattlab-first-test
 cd gattlab-first-test
 npm init -y
 npm pkg set type=module
-npm install --save-dev @gattlab/playwright@beta @playwright/test
+npm install --save-dev @gattlab/playwright@beta @playwright/test@1.65.1
 npx playwright install chromium
 ```
 

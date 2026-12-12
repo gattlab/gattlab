@@ -4,9 +4,9 @@
 
 | Area                                 | Supported                                  | Tested                                                                            |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------- |
-| Playwright                           | Peer range `>=1.65.0 <2.0.0`               | 1.65.1 only; other versions in the range run as `unverified`                      |
+| Playwright                           | Peer range `>=1.65.0 <2.0.0`               | 1.66.0 only; other versions in the range run as `unverified`                      |
 | Node.js                              | 22 or newer (`engines`)                    | 26.11.1 in CI; the quick start also passed in a manual run on 22.23.5 and 24.22.3 |
-| Browser                              | Chromium through the native CDP backend    | Bundled headless Chromium 159.0.8154.6, CDP 1.3                                   |
+| Browser                              | Chromium through the native CDP backend    | Bundled headless Chromium 160.0.8195.19, CDP 1.3                                  |
 | Operating system                     | Linux (with a launch flag) and macOS arm64 | Ubuntu 24.04 in CI; macOS is not run in CI                                        |
 | Headed mode, channels, custom builds | Not validated                              | No Chrome or Edge channel or headed-mode coverage                                 |
 | Windows and other platforms          | Unverified                                 | Not run in CI                                                                     |
@@ -17,10 +17,15 @@
 
 ## Browser and Playwright
 
-The validated combination is Playwright 1.65.1 with its bundled
-`HeadlessChrome/159.0.8154.6`, browser version `159.0.8154.6` and CDP protocol
+The validated combination is Playwright 1.66.0 with its bundled
+`HeadlessChrome/160.0.8195.19`, browser version `160.0.8195.19` and CDP protocol
 version `1.3`, launched with `headless: true`. These values live in the
 [compatibility constants](../packages/playwright/src/compatibility.ts).
+
+The published 0.1.0-beta.3 validates Playwright 1.65.1 with
+`HeadlessChrome/159.0.8154.6` instead, and reports other versions, 1.66.0
+included, as `unverified`. To get verified runs with that release, install
+`@playwright/test@1.65.1`.
 
 On Linux, Chromium needs `--enable-features=WebBluetooth`; the
 [quick start](quick-start.md) shows the configuration. macOS exposes Web
@@ -96,19 +101,19 @@ describes the checks.
 
 ## Development toolchain
 
-| Component           | Version      | Notes                                                                               |
-| ------------------- | ------------ | ----------------------------------------------------------------------------------- |
-| Node.js             | 26.11.1      | Enforced through `.node-version`, `engines` and `.npmrc`                            |
-| pnpm                | 12.11.2      | Produces the lockfile                                                               |
-| TypeScript          | 6.0.3        | Consumer declarations also checked with 5.9.3                                       |
-| `@types/node`       | 26.6.6       |                                                                                     |
-| Playwright          | 1.65.1       | Browser revision 1255                                                               |
-| Chromium            | 159.0.8154.6 | Source revision `98a2592026af8d673b9fa83b626ac68bdf4ae78a`                          |
-| `devtools-protocol` | 0.0.1674729  | Protocol types for the CDP mapping                                                  |
-| ESLint              | 10.15.0      | With `typescript-eslint` 8.72.2, `eslint-plugin-jsdoc` 65.4.7 and `globals` 17.14.0 |
-| Prettier            | 3.10.1       |                                                                                     |
-| `publint`           | 0.3.25       | Package export checks                                                               |
-| Vitest              | 5.1.0        | Unit tests                                                                          |
+| Component           | Version       | Notes                                                                               |
+| ------------------- | ------------- | ----------------------------------------------------------------------------------- |
+| Node.js             | 26.11.1       | Enforced through `.node-version`, `engines` and `.npmrc`                            |
+| pnpm                | 12.11.2       | Produces the lockfile                                                               |
+| TypeScript          | 6.0.3         | Consumer declarations also checked with 5.9.3                                       |
+| `@types/node`       | 26.6.6        |                                                                                     |
+| Playwright          | 1.66.0        | Browser revision 1259                                                               |
+| Chromium            | 160.0.8195.19 | Source revision `5a8465c2f0d8a642643ed08b19b7070c354b5cad`                          |
+| `devtools-protocol` | 0.0.1756183   | Protocol types for the CDP mapping                                                  |
+| ESLint              | 10.15.0       | With `typescript-eslint` 8.72.2, `eslint-plugin-jsdoc` 65.4.7 and `globals` 17.14.0 |
+| Prettier            | 3.10.1        |                                                                                     |
+| `publint`           | 0.3.25        | Package export checks                                                               |
+| Vitest              | 5.1.0         | Unit tests                                                                          |
 
 All dependency versions are exact, and the root pnpm lockfile is the source of
 truth for installation. `pnpm validate` and `pnpm blazor:validate` run the full

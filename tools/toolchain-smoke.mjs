@@ -9,8 +9,8 @@ const expected = {
   node: 'v26.11.1',
   pnpm: '12.11.2',
   typescript: '6.0.3',
-  playwright: '1.65.1',
-  devtoolsProtocol: '0.0.1674729',
+  playwright: '1.66.0',
+  devtoolsProtocol: '0.0.1756183',
 };
 
 const packageManager = process.env.npm_config_user_agent

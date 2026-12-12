@@ -105,11 +105,11 @@ const packages = {
   cdp: {
     dependencies: {
       '@gattlab/core': 'workspace:*',
-      'devtools-protocol': '0.0.1674729',
+      'devtools-protocol': '0.0.1756183',
     },
     packedDependencies: {
       '@gattlab/core': packageVersion,
-      'devtools-protocol': '0.0.1674729',
+      'devtools-protocol': '0.0.1756183',
     },
     references: ['../core'],
     runtimeExports: cdpRuntimeExports,
@@ -286,7 +286,7 @@ async function writeConsumerProject(consumerRoot, tarballs) {
   assert.equal(packageManager, 'pnpm@12.11.2');
   const dependencies = {
     ...gattLabTarballDependencies(tarballs),
-    '@playwright/test': '1.65.1',
+    '@playwright/test': '1.66.0',
     '@types/node': await repositoryDevDependency(repositoryRoot, '@types/node'),
   };
   await writeFile(

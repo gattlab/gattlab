@@ -4,7 +4,7 @@ GattLab drives Chromium's experimental `BluetoothEmulation` and `DeviceAccess`
 DevTools protocol domains. This page lists where that layer limits what a test
 can do and how GattLab behaves at those limits. Statements about "the pinned
 browser" are covered by the repository's real-browser tests on Playwright
-1.65.1 with Chromium 159.0.8154.6; see [compatibility](compatibility.md).
+1.66.0 with Chromium 160.0.8195.19; see [compatibility](compatibility.md).
 
 Read it together with the [quick start](quick-start.md),
 [API semantics](api.md) and [troubleshooting](troubleshooting.md).
@@ -216,7 +216,7 @@ persistent registration, so advertising before the chooser opens does not
 work. The Vanilla and React sample tests run this reconnection on the pinned
 browser.
 
-On Chromium 159, disconnecting a peripheral while its connection attempt
+On the pinned browser, disconnecting a peripheral while its connection attempt
 is pending can reject `gatt.connect()` with `NetworkError`. An attempt that
 never connected does not produce a second `gattserverdisconnected` event.
 An overlapping `connect()` to the same peripheral can generate a duplicate

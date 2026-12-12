@@ -115,7 +115,7 @@ attachments are produced. Every server the tests start must exit.
 `pnpm blazor:validate` also runs the sample's source checks and
 `dotnet format --verify-no-changes --no-restore`. `pnpm validate` runs the
 source checks without building .NET. CI runs both on Ubuntu 24.04 with
-Playwright 1.65.1's bundled headless Chromium 159.0.8154.6, launched with
+Playwright 1.66.0's bundled headless Chromium 160.0.8195.19, launched with
 `--enable-features=WebBluetooth`.
 
 The sample tests do not navigate away from a page after using Bluetooth. Such

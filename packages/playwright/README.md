@@ -162,8 +162,8 @@ lab, while `off` disables attachments. No policy manufactures artifacts for an
 idle lab. Consumers never pass `TestInfo`, flush diagnostics, or manage
 artifact paths.
 
-The validated runtime tuple is Playwright 1.65.1 with its bundled
-`HeadlessChrome/159.0.8154.6`, CDP 1.3, and `headless: true`; Linux additionally
+The validated runtime tuple is Playwright 1.66.0 with its bundled
+`HeadlessChrome/160.0.8195.19`, CDP 1.3, and `headless: true`; Linux additionally
 uses `--enable-features=WebBluetooth`. A different capability-complete tuple
 continues as `unverified` instead of failing solely on version comparison. The
 mismatch is recorded in the timeline and a Playwright report annotation. On a

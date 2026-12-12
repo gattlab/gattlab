@@ -19,8 +19,8 @@ import { normalizeGattLabFixtureOptions } from '../src/options.js';
 
 const validatedCapabilities: BluetoothCapabilities = Object.freeze({
   browserName: 'chromium',
-  browserProduct: 'HeadlessChrome/159.0.8154.6',
-  browserVersion: '159.0.8154.6',
+  browserProduct: 'HeadlessChrome/160.0.8195.19',
+  browserVersion: '160.0.8195.19',
   protocolVersion: '1.3',
   domains: Object.freeze({ bluetoothEmulation: true, deviceAccess: true }),
   operations: Object.freeze({
@@ -41,7 +41,7 @@ const validatedCapabilities: BluetoothCapabilities = Object.freeze({
   }),
 });
 
-function playwrightEnvironment(playwrightVersion = '1.65.1') {
+function playwrightEnvironment(playwrightVersion = '1.66.0') {
   return {
     playwrightVersion,
     headless: true as const,
@@ -204,7 +204,7 @@ describe('GattLab diagnostic buffering', () => {
 
   it('bounds successful unverified retention to the compatibility evidence', async () => {
     const diagnostics = new GattLabDiagnosticBuffer(
-      playwrightEnvironment('1.66.0'),
+      playwrightEnvironment('1.67.0'),
     );
     diagnostics.captureCapabilities({
       ...validatedCapabilities,
@@ -267,7 +267,7 @@ describe('GattLab diagnostic buffering', () => {
 
   it('uses the observed HeadlessChrome product when Playwright omits its default', () => {
     const diagnostics = new GattLabDiagnosticBuffer({
-      playwrightVersion: '1.65.1',
+      playwrightVersion: '1.66.0',
       headless: 'unknown',
       connection: 'launch',
     });
@@ -282,7 +282,7 @@ describe('GattLab diagnostic buffering', () => {
 
   it('does not validate headed, channel, custom, or connected executions', () => {
     const diagnostics = new GattLabDiagnosticBuffer({
-      playwrightVersion: '1.65.1',
+      playwrightVersion: '1.66.0',
       headless: false,
       channel: 'chromium',
       executablePath: '/custom/chromium',

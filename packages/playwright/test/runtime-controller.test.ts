@@ -193,7 +193,7 @@ function createHarness(
   const factoryInvocations: FactoryInvocation[] = [];
   const factoryOptions: CdpBluetoothBackendFactoryOptions[] = [];
   const diagnostics = new GattLabDiagnosticBuffer({
-    playwrightVersion: options.playwrightVersion ?? '1.65.1',
+    playwrightVersion: options.playwrightVersion ?? '1.66.0',
     headless: true,
     connection: 'launch',
   });
@@ -744,8 +744,8 @@ describe('GattLabRuntimeController lifecycle', () => {
         return {
           capabilities: {
             browserName: 'chromium',
-            browserProduct: 'HeadlessChrome/159.0.8154.6',
-            browserVersion: '159.0.8154.6',
+            browserProduct: 'HeadlessChrome/160.0.8195.19',
+            browserVersion: '160.0.8195.19',
             protocolVersion: '1.3',
             domains: { bluetoothEmulation: true, deviceAccess: true },
             operations: {
