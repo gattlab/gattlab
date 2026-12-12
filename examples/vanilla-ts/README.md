@@ -79,7 +79,7 @@ leftover server before removing the temporary project.
 
 The probe runs, with one worker:
 
-1. the fifteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
+1. the seventeen scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
 2. scenario 14 in `tests/vanilla-known-device.spec.ts` three times in a row, in
    the `known-device` project, which adds an experimental Chromium switch (see
@@ -214,6 +214,27 @@ Scenario 16 fails the first command with `write-not-permitted` while a second
 one waits. The app shows `command-error` and no queued command. The next click
 sends the third command, and the journal shows that the second was never
 written.
+
+## Reconnect with a growing delay
+
+“Stay connected” opens the chooser and connects. When the device drops the
+connection, the application connects to the same device again, without the
+chooser. It waits one, two and four seconds before the three attempts.
+“Reconnect attempt” shows `1 of 3` and so on, and the status alternates between
+`waiting-to-reconnect` and `reconnecting`. After the third failure the status is
+`reconnect-error`.
+
+Scenario 17 pauses the page's clock, so each delay passes only when the test
+calls `page.clock.fastForward()`. It holds the first two attempts and fails them
+with `connection-failed-to-be-established` and `connection-timeout`. One
+millisecond before each of these attempts it checks that the application still
+waits. The third attempt succeeds, and the journal lists all four connections;
+see the
+[retry recipe](../../docs/recipes.md#test-connection-retries-and-backoff).
+
+Scenario 18 fails all three attempts with `connection-timeout`. The application
+shows `reconnect-error` with `NetworkError`, and another minute on the clock
+starts no fourth attempt.
 
 ## Notification boundary
 

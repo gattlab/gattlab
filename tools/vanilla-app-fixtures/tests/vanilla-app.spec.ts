@@ -552,4 +552,117 @@ test.describe.serial('Vanilla JavaScript application', () => {
       }),
     ]);
   });
+
+  test('17: reconnects after a drop, waiting longer after every failed attempt', async ({
+    bluetooth,
+    page,
+  }) => {
+    // From pauseAt() on, the app's timers run only when the test moves the
+    // clock. install() alone would leave the time running.
+    await page.clock.install({ time: '2026-01-01T08:00:00' });
+    await page.goto(application.url);
+    await page.clock.pauseAt('2026-01-01T08:01:00');
+    const { peripheral } = await createProbePeripheral(bluetooth);
+    const status = page.getByTestId('status');
+    const attempt = page.getByTestId('reconnect-attempt');
+
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await page.getByRole('button', { name: 'Stay connected' }).click();
+    await (await promptPromise).select(peripheral);
+    await expect(status).toHaveText('connected');
+
+    const first = peripheral.connection.queueHold();
+    const second = peripheral.connection.queueHold();
+    await peripheral.disconnect();
+    await expect(status).toHaveText('waiting-to-reconnect');
+    await expect(attempt).toHaveText('1 of 3');
+
+    await page.clock.fastForward(999);
+    await expect(status).toHaveText('waiting-to-reconnect');
+    await page.clock.fastForward(1);
+    await first.waitForRequest();
+    await expect(status).toHaveText('reconnecting');
+    await first.releaseError('connection-failed-to-be-established');
+    await expect(attempt).toHaveText('2 of 3');
+    await expect(status).toHaveText('waiting-to-reconnect');
+
+    await page.clock.fastForward(1_999);
+    await expect(status).toHaveText('waiting-to-reconnect');
+    await page.clock.fastForward(1);
+    await second.waitForRequest();
+    await expect(status).toHaveText('reconnecting');
+    await second.releaseError('connection-timeout');
+    await expect(attempt).toHaveText('3 of 3');
+    await expect(status).toHaveText('waiting-to-reconnect');
+
+    await page.clock.fastForward(4_000);
+    await expect(status).toHaveText('connected');
+    await expect(page.getByTestId('error-name')).toHaveText('--');
+    expect(
+      peripheral
+        .operations()
+        .filter(({ request }) => request.type === 'connection'),
+    ).toEqual([
+      expect.objectContaining({
+        response: { result: 'success' },
+        responseSource: 'default',
+      }),
+      expect.objectContaining({
+        response: {
+          result: 'error',
+          error: 'connection-failed-to-be-established',
+        },
+        responseSource: 'held',
+      }),
+      expect.objectContaining({
+        response: { result: 'error', error: 'connection-timeout' },
+        responseSource: 'held',
+      }),
+      expect.objectContaining({
+        response: { result: 'success' },
+        responseSource: 'default',
+      }),
+    ]);
+  });
+
+  test('18: gives up after the last failed reconnect attempt', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.clock.install({ time: '2026-01-01T08:00:00' });
+    await page.goto(application.url);
+    await page.clock.pauseAt('2026-01-01T08:01:00');
+    const { peripheral } = await createProbePeripheral(bluetooth);
+    const status = page.getByTestId('status');
+    const attempt = page.getByTestId('reconnect-attempt');
+
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await page.getByRole('button', { name: 'Stay connected' }).click();
+    await (await promptPromise).select(peripheral);
+    await expect(status).toHaveText('connected');
+
+    for (let count = 0; count < 3; count += 1)
+      peripheral.connection.queueError('connection-timeout');
+    await peripheral.disconnect();
+    await expect(attempt).toHaveText('1 of 3');
+    // Await each result before moving the clock again: the next delay starts
+    // only after the app has handled the error.
+    await page.clock.fastForward(1_000);
+    await expect(attempt).toHaveText('2 of 3');
+    await page.clock.fastForward(2_000);
+    await expect(attempt).toHaveText('3 of 3');
+    await page.clock.fastForward(4_000);
+    await expect(status).toHaveText('reconnect-error');
+    await expect(page.getByTestId('error-name')).toHaveText('NetworkError');
+
+    // Nothing is left to run: a fourth attempt would succeed and show.
+    await page.clock.fastForward(60_000);
+    await expect(status).toHaveText('reconnect-error');
+    expect(
+      peripheral
+        .operations()
+        .filter(({ request }) => request.type === 'connection')
+        .map(({ response }) => response.result),
+    ).toEqual(['success', 'error', 'error', 'error']);
+  });
 });
