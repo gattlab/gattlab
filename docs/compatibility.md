@@ -22,6 +22,11 @@ The validated combination is Playwright 1.66.0 with its bundled
 version `1.3`, launched with `headless: true`. These values live in the
 [compatibility constants](../packages/playwright/src/compatibility.ts).
 
+The published 0.1.0-beta.3 validates Playwright 1.65.1 with
+`HeadlessChrome/159.0.8154.6` instead, and reports other versions, 1.66.0
+included, as `unverified`. To get verified runs with that release, install
+`@playwright/test@1.65.1`.
+
 On Linux, Chromium needs `--enable-features=WebBluetooth`; the
 [quick start](quick-start.md) shows the configuration. macOS exposes Web
 Bluetooth without the flag. Headed Chromium, browser channels and custom
