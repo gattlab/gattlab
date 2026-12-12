@@ -338,6 +338,30 @@ test('helpers, inline scripts, C# byte collections and interop shadow paths cann
         '<script>window.document.querySelector("#status").textContent = "ready";</script\t\n bar>',
         /DOM ownership/u,
       ],
+      // Browsers end a script only at </script followed by whitespace, '/'
+      // or '>'. These scripts run past </script-x>.
+      [
+        'wwwroot/index.html',
+        '<script>0//</script-x>\nwindow.document.querySelector("#status").textContent = "ready";</script>',
+        /DOM ownership/u,
+      ],
+      [
+        'wwwroot/index.html',
+        '<script>0//</script-x>\nwindow.document.querySelector("#status").textContent = "ready";',
+        /DOM ownership/u,
+      ],
+      // <script-x> is not a script, so the script starts at <script>.
+      [
+        'wwwroot/index.html',
+        '<script-x>\'</script-x><script>window.document.querySelector("#status").textContent = "ready"//\'</script>',
+        /DOM ownership/u,
+      ],
+      // After <!--<script>, browsers skip the first </script>.
+      [
+        'wwwroot/index.html',
+        '<script>0/*<!--<script>*/</script>/\nwindow.document.querySelector("#status").textContent = "ready";\n--></script>',
+        /<!--/u,
+      ],
       [
         'Services/Copied.cs',
         'byte[] value = new byte[] { 16, 32, 48 };',
