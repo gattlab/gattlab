@@ -665,4 +665,30 @@ test.describe.serial('Vanilla JavaScript application', () => {
         .map(({ response }) => response.result),
     ).toEqual(['success', 'error', 'error', 'error']);
   });
+
+  test('19: shows the reconnect status after the same device is chosen twice', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.clock.install({ time: '2026-01-01T08:00:00' });
+    await page.goto(application.url);
+    await page.clock.pauseAt('2026-01-01T08:01:00');
+    const { peripheral } = await createProbePeripheral(bluetooth);
+    const status = page.getByTestId('status');
+
+    for (let choice = 0; choice < 2; choice += 1) {
+      const promptPromise = bluetooth.waitForDevicePrompt();
+      await page.getByRole('button', { name: 'Stay connected' }).click();
+      await (await promptPromise).select(peripheral);
+      await expect(status).toHaveText('connected');
+    }
+
+    // The clock is paused, so the app stays in its first delay.
+    await peripheral.disconnect();
+    await expect(page.getByTestId('reconnect-attempt')).toHaveText('1 of 3');
+    await expect(status).toHaveText('waiting-to-reconnect');
+
+    await page.clock.fastForward(1_000);
+    await expect(status).toHaveText('connected');
+  });
 });

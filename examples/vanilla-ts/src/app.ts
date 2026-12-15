@@ -44,12 +44,16 @@ function showError(operation: string, error: unknown): void {
     error instanceof Error ? error.message : String(error);
 }
 
+// One shared listener: adding it again for the same device has no effect, so
+// it always runs before a listener that the app adds later.
+function showDisconnected(): void {
+  regressionService = undefined;
+  commandCharacteristic = undefined;
+  setStatus('disconnected');
+}
+
 function trackDisconnection(device: BluetoothDevice): BluetoothDevice {
-  device.addEventListener('gattserverdisconnected', () => {
-    regressionService = undefined;
-    commandCharacteristic = undefined;
-    setStatus('disconnected');
-  });
+  device.addEventListener('gattserverdisconnected', showDisconnected);
   return device;
 }
 
@@ -174,7 +178,7 @@ async function reconnect(device: BluetoothDevice): Promise<void> {
   }
 }
 
-// One shared listener: adding it again for the same device has no effect.
+// Shared for the same reason as showDisconnected().
 function reconnectAfterDrop(event: Event): void {
   void reconnect(event.target as BluetoothDevice);
 }

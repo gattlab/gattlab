@@ -79,7 +79,7 @@ leftover server before removing the temporary project.
 
 The probe runs, with one worker:
 
-1. the seventeen scenarios in `tests/vanilla-app.spec.ts` three times in a row
+1. the eighteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
 2. scenario 14 in `tests/vanilla-known-device.spec.ts` three times in a row, in
    the `known-device` project, which adds an experimental Chromium switch (see
@@ -235,6 +235,11 @@ see the
 Scenario 18 fails all three attempts with `connection-timeout`. The application
 shows `reconnect-error` with `NetworkError`, and another minute on the clock
 starts no fourth attempt.
+
+Scenario 19 chooses the same device twice before the drop. Both choices return
+the same `BluetoothDevice`, so the application adds one shared listener instead
+of a new one each time. Otherwise the second listener would replace
+`waiting-to-reconnect` with `disconnected`.
 
 ## Notification boundary
 
