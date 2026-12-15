@@ -21,9 +21,10 @@ the pinned browser:
 
 - Every ATT name rejects a characteristic read, a write with response, a
   subscription, and a descriptor read or write with the same generic
-  `NotSupportedError`. The connection stays open. A
-  [contract test](../packages/playwright/e2e/attribute-errors.spec.ts) covers
-  each name.
+  `NotSupportedError`. The connection stays open. Contract tests cover each name
+  for [reads and writes](../packages/playwright/e2e/attribute-errors.spec.ts)
+  and for
+  [subscriptions and descriptors](../packages/cdp/test/characteristic-operation-handler.chromium.test.ts).
 - A write without response can resolve in spite of a scripted error; see
   [characteristic writes](#characteristic-writes-and-subscriptions).
 - Every HCI name rejects `gatt.connect()` with `NetworkError`. A

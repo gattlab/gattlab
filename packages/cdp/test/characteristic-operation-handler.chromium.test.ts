@@ -4,6 +4,7 @@ import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 
 import {
+  attErrorNames,
   createBluetoothTimeline,
   normalizeBluetoothAddress,
   normalizeBluetoothUuid,
@@ -730,6 +731,60 @@ describe('CDP attribute operation handlers real Chromium contract', () => {
       expect(responseEntries).toHaveLength(26);
       expect(responseEntries.every(({ status }) => status !== 'failed')).toBe(
         true,
+      );
+
+      // On the same connection, every ATT name becomes the same exception.
+      let count = state.operations.length;
+      for (const error of attErrorNames) {
+        const subscribeErrorPromise = characteristicOperations.next(
+          'subscribe-to-notifications',
+        );
+        await page
+          .getByRole('button', { name: 'Start characteristic notifications' })
+          .click();
+        await characteristicHandler.respond({
+          operationId: (await subscribeErrorPromise).operationId,
+          type: 'subscribe-to-notifications',
+          result: 'error',
+          error,
+        });
+        await waitForOperationCount(page, ++count);
+
+        for (const type of ['read', 'write'] as const) {
+          const descriptorErrorPromise = descriptorOperations.next(type);
+          await page
+            .getByRole('button', {
+              name: `${type === 'read' ? 'Read' : 'Write'} descriptor with error`,
+            })
+            .click();
+          await descriptorHandler.respond({
+            operationId: (await descriptorErrorPromise).operationId,
+            type,
+            result: 'error',
+            error,
+          });
+          await waitForOperationCount(page, ++count);
+        }
+      }
+      const rejections = await page.evaluate(
+        (start) =>
+          (
+            globalThis as unknown as {
+              contractState: { operations: readonly unknown[] };
+            }
+          ).contractState.operations.slice(start),
+        state.operations.length,
+      );
+      expect(rejections).toEqual(
+        attErrorNames.flatMap(() =>
+          ['subscribe', 'descriptor-read-error', 'descriptor-write-error'].map(
+            (action) => ({
+              action,
+              status: 'rejected',
+              errorName: 'NotSupportedError',
+            }),
+          ),
+        ),
       );
     } finally {
       unsubscribeDescriptor();

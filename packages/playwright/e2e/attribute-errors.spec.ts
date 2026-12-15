@@ -1,135 +1,85 @@
-import type { Page } from '@playwright/test';
 import { attErrorNames } from '@gattlab/core';
 
-import type { BluetoothLab } from '../src/index.js';
 import { expect, publicTest as test } from './fixtures.js';
 
-const operations = [
-  'characteristic read',
-  'characteristic write',
-  'subscription',
-  'descriptor read',
-  'descriptor write',
-] as const;
-
-type Operation = (typeof operations)[number];
-
-// "Connect" chooses a device and finds its attributes once. attempt() then
-// runs one operation and returns "resolved" or the name of the exception.
+// "Connect" chooses a device and finds its characteristic once; every click on
+// "Read" or "Write" then starts one operation on that same connection.
 const application = `<!doctype html>
-<button type="button">Connect</button>
+<button type="button" id="connect">Connect</button>
+<button type="button" id="read">Read</button>
+<button type="button" id="write">Write</button>
 <output data-testid="status">idle</output>
 <script>
-  const value = new Uint8Array([1]);
-  let run;
-  document.querySelector('button').onclick = async () => {
+  const status = document.querySelector('output');
+  let level;
+  document.querySelector('#connect').onclick = async () => {
     const device = await navigator.bluetooth.requestDevice({
       filters: [{ services: ['battery_service'] }],
     });
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService('battery_service');
-    const level = await service.getCharacteristic('battery_level');
-    const descriptor = await level.getDescriptor(0x2901);
-    run = {
-      'characteristic read': () => level.readValue(),
-      'characteristic write': () => level.writeValueWithResponse(value),
-      subscription: () => level.startNotifications(),
-      'descriptor read': () => descriptor.readValue(),
-      'descriptor write': () => descriptor.writeValue(value),
-    };
-    document.querySelector('output').textContent = 'connected';
+    level = await service.getCharacteristic('battery_level');
+    status.textContent = 'connected';
   };
-  window.attempt = (operation) =>
-    run[operation]().then(
-      () => 'resolved',
-      (error) => error.name,
-    );
+  async function run(operation) {
+    status.textContent = 'waiting';
+    try {
+      await operation();
+      status.textContent = 'resolved';
+    } catch (error) {
+      status.textContent = error.name;
+    }
+  }
+  document.querySelector('#read').onclick = () => run(() => level.readValue());
+  document.querySelector('#write').onclick = () =>
+    run(() => level.writeValueWithResponse(new Uint8Array([1])));
 </script>`;
 
-async function connect(page: Page, url: string, bluetooth: BluetoothLab) {
-  await page.route(url, (route) =>
-    route.fulfill({ contentType: 'text/html', body: application }),
-  );
-  await page.goto(url);
-  const peripheral = await bluetooth.createPeripheral({
-    address: '70:80:00:00:00:03',
-    name: 'Protected sensor',
-    services: [
-      {
-        uuid: '180f',
-        characteristics: [
-          {
-            uuid: '2a19',
-            properties: ['read', 'write', 'notify'],
-            initialValue: [73],
-            descriptors: [
-              { uuid: '2901', initialValue: [0] },
-              { uuid: '2902', initialValue: [0, 0] },
-            ],
-          },
-        ],
-      },
-    ],
-  });
-  const prompted = bluetooth.waitForDevicePrompt();
-  await page.getByRole('button', { name: 'Connect' }).click();
-  await (await prompted).select(peripheral);
-  await expect(page.getByTestId('status')).toHaveText('connected');
-  return peripheral;
-}
-
-function attempt(page: Page, operation: Operation): Promise<string> {
-  return page.evaluate(
-    (name) =>
-      (
-        globalThis as unknown as {
-          attempt(operation: string): Promise<string>;
-        }
-      ).attempt(name),
-    operation,
-  );
-}
-
-for (const operation of operations) {
-  test(`every ATT name rejects a ${operation} with NotSupportedError and allows a retry`, async ({
+for (const operation of ['read', 'write'] as const) {
+  test(`every ATT name rejects a characteristic ${operation} with NotSupportedError and allows a retry`, async ({
     page,
     applicationUrl,
     bluetooth,
   }) => {
-    const peripheral = await connect(page, applicationUrl, bluetooth);
-    const characteristic = peripheral.characteristic('180f', '2a19');
-    const descriptor = characteristic.descriptor('2901');
-    const { queue, journal } = {
-      'characteristic read': {
-        queue: characteristic.reads,
-        journal: characteristic,
-      },
-      'characteristic write': {
-        queue: characteristic.writes,
-        journal: characteristic,
-      },
-      subscription: {
-        queue: characteristic.subscriptions,
-        journal: characteristic,
-      },
-      'descriptor read': { queue: descriptor.reads, journal: descriptor },
-      'descriptor write': { queue: descriptor.writes, journal: descriptor },
-    }[operation];
+    await page.route(applicationUrl, (route) =>
+      route.fulfill({ contentType: 'text/html', body: application }),
+    );
+    await page.goto(applicationUrl);
+    const peripheral = await bluetooth.createPeripheral({
+      address: '70:80:00:00:00:03',
+      name: 'Protected sensor',
+      services: [
+        {
+          uuid: '180f',
+          characteristics: [
+            { uuid: '2a19', properties: ['read', 'write'], initialValue: [73] },
+          ],
+        },
+      ],
+    });
+    const status = page.getByTestId('status');
+    const prompted = bluetooth.waitForDevicePrompt();
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await (await prompted).select(peripheral);
+    await expect(status).toHaveText('connected');
 
-    const outcomes: [string, string][] = [];
+    const level = peripheral.characteristic('180f', '2a19');
+    const queue = operation === 'read' ? level.reads : level.writes;
+    const start = page.getByRole('button', {
+      name: operation === 'read' ? 'Read' : 'Write',
+    });
     for (const name of attErrorNames) {
       queue.queueError(name);
-      outcomes.push([name, await attempt(page, operation)]);
+      await start.click();
+      await expect(status, name).toHaveText('NotSupportedError');
     }
-    expect(outcomes).toEqual(
-      attErrorNames.map((name) => [name, 'NotSupportedError']),
-    );
 
     // Nothing is queued now, so the same operation succeeds.
-    expect(await attempt(page, operation)).toBe('resolved');
+    await start.click();
+    await expect(status).toHaveText('resolved');
     await expect
       .poll(() =>
-        journal
+        level
           .operations()
           .map(({ response }) =>
             response.result === 'error' ? response.error : response.result,
