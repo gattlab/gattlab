@@ -44,12 +44,16 @@ function showError(operation: string, error: unknown): void {
     error instanceof Error ? error.message : String(error);
 }
 
+// One shared listener: adding it again for the same device has no effect, so
+// it always runs before a listener that the app adds later.
+function showDisconnected(): void {
+  regressionService = undefined;
+  commandCharacteristic = undefined;
+  setStatus('disconnected');
+}
+
 function trackDisconnection(device: BluetoothDevice): BluetoothDevice {
-  device.addEventListener('gattserverdisconnected', () => {
-    regressionService = undefined;
-    commandCharacteristic = undefined;
-    setStatus('disconnected');
-  });
+  device.addEventListener('gattserverdisconnected', showDisconnected);
   return device;
 }
 
@@ -134,6 +138,62 @@ async function reconnectToKnownDevice(): Promise<void> {
 
 void reconnectToKnownDevice().catch((error: unknown) => {
   showError('known-device', error);
+});
+
+// Stay connected: when the device drops the connection, connect to it again.
+// The delay doubles after every failed attempt. After the last attempt the app
+// shows the error and waits for a click.
+const reconnectDelaysMs = [1_000, 2_000, 4_000];
+const reconnectAttempt = requiredElement('[data-testid="reconnect-attempt"]');
+let reconnecting = false;
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+async function reconnect(device: BluetoothDevice): Promise<void> {
+  if (reconnecting) return;
+  reconnecting = true;
+  clearError();
+  let lastError: unknown;
+  try {
+    for (const [index, milliseconds] of reconnectDelaysMs.entries()) {
+      reconnectAttempt.textContent = `${String(index + 1)} of ${String(reconnectDelaysMs.length)}`;
+      setStatus('waiting-to-reconnect');
+      await delay(milliseconds);
+      setStatus('reconnecting');
+      try {
+        await getService(device);
+        setStatus('connected');
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    showError('reconnect', lastError);
+  } finally {
+    reconnecting = false;
+  }
+}
+
+// Shared for the same reason as showDisconnected().
+function reconnectAfterDrop(event: Event): void {
+  void reconnect(event.target as BluetoothDevice);
+}
+
+requiredElement('#stay-connected').addEventListener('click', async () => {
+  clearError();
+  setStatus('connecting');
+  try {
+    const device = await chooseDevice();
+    await getService(device);
+    device.addEventListener('gattserverdisconnected', reconnectAfterDrop);
+    setStatus('connected');
+  } catch (error) {
+    showError('connection', error);
+  }
 });
 
 // Commands share one queue: a command starts only after the previous one was
