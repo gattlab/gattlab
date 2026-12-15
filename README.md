@@ -123,8 +123,10 @@ and subscriptions, which is where most application logic lives.
 **A mock of `navigator.bluetooth`?** A mock replaces the browser API, so tests
 pass against the mock's assumptions. GattLab keeps Chromium's real
 implementation in the loop: secure-context and user-gesture rules, the native
-chooser, and the errors your code actually receives. For example, a scripted
-`read-not-permitted` reaches the application as `NotSupportedError`.
+chooser, and exceptions instead of protocol codes. For example, a scripted
+`read-not-permitted` reaches the application as `NotSupportedError`. A real
+device can cause [a different exception](docs/protocol-limitations.md#error-names-and-what-the-application-sees)
+for some errors.
 
 ## Limitations
 

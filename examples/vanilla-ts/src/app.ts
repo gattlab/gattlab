@@ -348,6 +348,29 @@ registerAttributeAction(
   },
 );
 
+// The firmware revision stands for a value that the device refuses to send until
+// it is paired. Which exception the app gets then depends on the platform, so
+// the app doesn't check its name: it asks the user to check the pairing after
+// every failure that leaves the connection open.
+requiredElement('#read-protected').addEventListener('click', async () => {
+  clearError();
+  setStatus('reading-protected');
+  try {
+    regressionService ??= await connectAndGetService();
+    const firmware = await regressionService.getCharacteristic(
+      firmwareCharacteristicUuid,
+    );
+    const revision = await firmware.readValue();
+    requiredElement('[data-testid="firmware"]').textContent =
+      new TextDecoder().decode(revision);
+    setStatus('protected-read');
+  } catch (error) {
+    showError('protected-read', error);
+    if (regressionService?.device.gatt?.connected === true)
+      setStatus('check-pairing');
+  }
+});
+
 registerAttributeAction(
   '#read-descriptor',
   'reading-descriptor',
