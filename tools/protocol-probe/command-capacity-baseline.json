@@ -87,6 +87,32 @@
         ]
       },
       {
+        "id": "playwright:packages/playwright/e2e/attribute-errors.spec.ts:connect:0",
+        "family": "playwright",
+        "file": "packages/playwright/e2e/attribute-errors.spec.ts",
+        "owner": "connect",
+        "occurrence": 0,
+        "counts": {
+          "services": 1,
+          "characteristics": 1,
+          "descriptors": 2
+        },
+        "services": [
+          {
+            "characteristics": [
+              {
+                "descriptors": 2,
+                "properties": [
+                  "read",
+                  "write",
+                  "notify"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
         "id": "playwright:packages/playwright/e2e/public-facade.spec.ts:selects duplicate names by address and rejects stale candidates before mutation:1",
         "family": "playwright",
         "file": "packages/playwright/e2e/public-facade.spec.ts",
