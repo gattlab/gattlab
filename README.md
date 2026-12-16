@@ -82,7 +82,8 @@ Web Bluetooth requires a secure context, so open your application on
 
 ## What a test can script
 
-- The device chooser: select a peripheral or cancel the prompt.
+- The device chooser: check which peripherals pass the application's filters,
+  select one or cancel the prompt.
 - Connection, succeeding or failing with HCI errors, and service discovery.
 - Characteristic and descriptor reads and writes: queued values, ATT errors and
   the recorded bytes and write type of every write.

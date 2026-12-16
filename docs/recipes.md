@@ -4,6 +4,58 @@ Each recipe tests one common behavior of a Web Bluetooth application and points
 to a sample scenario that runs it against the pinned Chromium. They use only
 the public API described in [API semantics](api.md).
 
+## Test which devices the chooser offers
+
+The filters in `requestDevice()` decide which devices the user can choose. To
+test them, create one peripheral that must pass and one that must not.
+
+1. In each peripheral definition, set what the filter looks at: `name`,
+   `manufacturerData` or the UUIDs of `services`. Chromium applies the filters to
+   the definition, so the test doesn't need `advertise()`. Give every peripheral
+   at least one service. Without one, `createPeripheral()` leaves it out of every
+   chooser, and the test can pass although the filter is wrong.
+2. Open the chooser from the application, and select the peripheral that must
+   pass. If the filter leaves it out, `select()` rejects with
+   `PromptDeviceNotFoundError`.
+3. After `select()` resolves, assert the whole `prompt.devices` list. Before
+   that, the list can be incomplete, so a missing device proves nothing. The
+   candidates have an `id` that equals the peripheral's address, and an empty
+   name.
+
+The [Vanilla sample](../examples/vanilla-ts/README.md#offer-only-matching-devices)
+filters by its own service. Scenario 21 adds a device with another service:
+
+```ts
+const other = await bluetooth.createPeripheral({
+  address: '47:41:54:54:40:09',
+  name: 'Battery sensor',
+  services: [{ uuid: '180f' }],
+});
+
+const promptPromise = bluetooth.waitForDevicePrompt();
+await page.getByRole('button', { name: 'Connect, read, and write' }).click();
+const prompt = await promptPromise;
+await prompt.select(peripheral);
+expect(prompt.devices).toEqual([{ id: peripheral.address, name: '' }]);
+
+await expect(page.getByTestId('status')).toHaveText('ready');
+expect(other.operations()).toEqual([]);
+```
+
+If no device must pass, call `prompt.cancel()` instead of `select()`, and assert
+that the list is empty. The application gets `NotFoundError`, as it does when the
+user closes the chooser.
+
+When several devices pass, the first list can have only some of them. Before you
+select one, wait for it with `expect.poll(() => prompt.devices)`. Compare the
+complete list without its order, which isn't stable.
+
+### Names and advertisements
+
+Don't call `advertise()` in a test of a `name` or `namePrefix` filter. On the
+pinned browser, the peripheral then loses its name and no longer matches; see
+[advertised data](protocol-limitations.md#chooser-filters-and-advertised-data).
+
 ## Test an application's GATT operation queue
 
 ATT handles one request at a time, so applications usually queue their GATT

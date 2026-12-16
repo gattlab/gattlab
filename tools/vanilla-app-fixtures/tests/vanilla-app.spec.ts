@@ -743,4 +743,30 @@ test.describe.serial('Vanilla JavaScript application', () => {
         .filter(({ request }) => request.type === 'connection'),
     ).toHaveLength(1);
   });
+
+  test('21: offers only the device that passes the chooser filter', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.goto(application.url);
+    const { peripheral, io } = await createProbePeripheral(bluetooth);
+    const other = await bluetooth.createPeripheral({
+      address: '47:41:54:54:40:09',
+      name: 'Battery sensor',
+      services: [{ uuid: '180f' }],
+    });
+    io.reads.queue(bytes([87]));
+
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await page
+      .getByRole('button', { name: 'Connect, read, and write' })
+      .click();
+    const prompt = await promptPromise;
+    await prompt.select(peripheral);
+    expect(prompt.devices).toEqual([{ id: peripheral.address, name: '' }]);
+
+    await expect(page.getByTestId('status')).toHaveText('ready');
+    await expect(page.getByTestId('battery')).toHaveText('87%');
+    expect(other.operations()).toEqual([]);
+  });
 });

@@ -67,10 +67,13 @@ service/characteristic/descriptor removal is outside the 0.1 public contract.
 
 The services in a peripheral definition are the single source of truth for its
 GATT hierarchy and default chooser identity. `createPeripheral()` makes that
-identity available without requiring scan advertisements. `advertise()` ensures
+identity available without requiring scan advertisements, but only for a
+definition with at least one service. `advertise()` ensures
 identity registration before sending scan data and records `identity-bootstrap`
 separately from explicit preconnection intent. Scan UUIDs may describe a subset
 of services; `knownServiceUuidsOverride` is only for controlled negative tests.
+On the pinned browser, an advertisement during a scan removes the peripheral's
+name; see [advertised data](protocol-limitations.md#chooser-filters-and-advertised-data).
 
 ## Choose a peripheral
 
@@ -79,7 +82,9 @@ of services; `knownServiceUuidsOverride` is only for controlled negative tests.
 `settled` becomes true after successful selection/cancellation. Candidate ids
 match normalized peripheral addresses on the validated backend, while the
 application's `BluetoothDevice.id` is a different opaque identifier. Empty or
-duplicate display names cannot select a device.
+duplicate display names cannot select a device. To assert which devices pass the
+application's filters, read `devices` after `select()` or `cancel()` resolves;
+see the [chooser recipe](recipes.md#test-which-devices-the-chooser-offers).
 
 | Callable     | Inputs and result                                                               | Failure and deadline semantics                                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
