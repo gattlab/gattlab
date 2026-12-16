@@ -24,8 +24,9 @@ the pinned browser:
   `NotSupportedError`. The connection stays open. A
   [contract test](../packages/playwright/e2e/attribute-errors.spec.ts) covers
   each name.
-- A write without response can resolve in spite of a scripted error; see
-  [characteristic writes](#characteristic-writes-and-subscriptions).
+- `writeValueWithoutResponse()` and `stopNotifications()` resolve in spite of a
+  scripted error; see
+  [characteristic writes and subscriptions](#characteristic-writes-and-subscriptions).
 - Every HCI name rejects `gatt.connect()` with `NetworkError`. A
   [contract test](../packages/playwright/e2e/connection-errors.spec.ts) covers
   each name.
@@ -124,6 +125,11 @@ application never receives that error. A resolved promise is therefore not
 proof that a peripheral accepted the value. The application's promise can also
 resolve before `waitForWrite()` does and before the write journal updates, so
 assert the application outcome and the journal separately.
+
+`stopNotifications()` also resolves for every scripted ATT name. Chromium
+[passes no error to the application](https://github.com/chromium/chromium/blob/160.0.8195.19/content/browser/bluetooth/web_bluetooth_service_impl.cc)
+for this operation. To check that the peripheral refused it, read the error from
+`operations()`. `expectUnsubscription()` waits for a successful response only.
 
 Subscription and unsubscription responses can be scripted, but they are only
 request and response handshakes. Chromium's emulation protocol has no command

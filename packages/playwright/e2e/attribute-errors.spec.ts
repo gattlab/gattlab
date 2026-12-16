@@ -34,6 +34,7 @@ const application = `<!doctype html>
       'characteristic read': () => level.readValue(),
       'characteristic write': () => level.writeValueWithResponse(value),
       subscription: () => level.startNotifications(),
+      unsubscription: () => level.stopNotifications(),
       'descriptor read': () => descriptor.readValue(),
       'descriptor write': () => descriptor.writeValue(value),
     };
@@ -78,7 +79,10 @@ async function connect(page: Page, url: string, bluetooth: BluetoothLab) {
   return peripheral;
 }
 
-function attempt(page: Page, operation: Operation): Promise<string> {
+function attempt(
+  page: Page,
+  operation: Operation | 'unsubscription',
+): Promise<string> {
   return page.evaluate(
     (name) =>
       (
@@ -143,3 +147,34 @@ for (const operation of operations) {
     ).toHaveLength(1);
   });
 }
+
+test('stopNotifications() resolves in spite of every ATT name', async ({
+  page,
+  applicationUrl,
+  bluetooth,
+}) => {
+  const peripheral = await connect(page, applicationUrl, bluetooth);
+  const characteristic = peripheral.characteristic('180f', '2a19');
+
+  const outcomes: [string, string][] = [];
+  for (const name of attErrorNames) {
+    expect(await attempt(page, 'subscription')).toBe('resolved');
+    characteristic.unsubscriptions.queueError(name);
+    outcomes.push([name, await attempt(page, 'unsubscription')]);
+  }
+  expect(outcomes).toEqual(attErrorNames.map((name) => [name, 'resolved']));
+
+  // The application can't see the errors, but the journal has each of them.
+  await expect
+    .poll(() =>
+      characteristic
+        .operations()
+        .filter(
+          ({ request }) => request.type === 'unsubscribe-from-notifications',
+        )
+        .map(({ response }) =>
+          response.result === 'error' ? response.error : response.result,
+        ),
+    )
+    .toEqual([...attErrorNames]);
+});
