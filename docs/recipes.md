@@ -230,10 +230,16 @@ expect(firmware.operations().map(({ response }) => response.result)).toEqual([
 GattLab doesn't emulate pairing or bonding. No pairing dialog opens, and the
 second try succeeds only because the test doesn't script another error.
 
-The name of the exception is also different from what a real device can cause.
-In a GattLab test, the application gets `NotSupportedError` for every ATT error.
-With a real device, it can get `SecurityError` or `NetworkError` for a refusal;
-see [error names](protocol-limitations.md#error-names-and-what-the-application-sees).
+The application can't see every refusal. `writeValueWithoutResponse()` and
+`stopNotifications()` resolve in spite of a scripted error, so the application
+never asks for pairing after them. Use this recipe for reads, writes with
+response, subscriptions, and descriptor reads and writes.
+
+For those operations, the name of the exception is also different from what a
+real device can cause. In a GattLab test, the application gets
+`NotSupportedError` for every ATT error. With a real device, it can get
+`SecurityError` or `NetworkError` for a refusal; see
+[error names](protocol-limitations.md#error-names-and-what-the-application-sees).
 Code that asks for pairing only after those two never runs in a GattLab test.
 You have two options:
 
