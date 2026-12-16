@@ -111,6 +111,33 @@ async function listKnownDevices(
   return (await readKnownState(page)).listing;
 }
 
+// Opens a chooser that filters by the sensor's name, cancels it, and returns the
+// ids that it listed.
+async function listByName(
+  bluetooth: BluetoothLab,
+  page: Page,
+): Promise<string[]> {
+  const promptPromise = bluetooth.waitForDevicePrompt();
+  const request = page.evaluate(() =>
+    (
+      navigator as unknown as {
+        readonly bluetooth: {
+          requestDevice(options: object): Promise<unknown>;
+        };
+      }
+    ).bluetooth
+      .requestDevice({ filters: [{ name: 'Known sensor' }] })
+      .then(
+        () => 'selected',
+        (error: Error) => error.name,
+      ),
+  );
+  const prompt = await promptPromise;
+  await prompt.cancel();
+  expect(await request).toBe('NotFoundError');
+  return prompt.devices.map(({ id }) => id);
+}
+
 test.describe.serial('known devices under emulation', () => {
   test('exposes neither method without the experimental switch', async ({
     applicationUrl,
@@ -222,5 +249,26 @@ test.describe.serial('known devices under emulation', () => {
     expect(level.operations()).toMatchObject([
       { request: { type: 'read' }, responseSource: 'queued' },
     ]);
+  });
+
+  test('loses the name for later choosers only when an advertisement is watched', async ({
+    applicationUrl,
+    bluetooth,
+    page,
+  }) => {
+    await page.goto(`${applicationUrl}${knownDevicesPath}`);
+    const sensor = await createKnownSensor(bluetooth);
+    await chooseKnownSensor(bluetooth, page, sensor);
+
+    await sensor.advertise();
+    expect(await listByName(bluetooth, page)).toEqual([sensor.address]);
+
+    await listKnownDevices(page);
+    await page.getByRole('button', { name: 'Watch known device' }).click();
+    await expect
+      .poll(async () => (await readKnownState(page)).watch.outcome)
+      .toBe('watching');
+    await sensor.advertise();
+    expect(await listByName(bluetooth, page)).toEqual([]);
   });
 });

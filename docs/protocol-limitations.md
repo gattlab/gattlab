@@ -93,6 +93,49 @@ Selection is exact: the normalized address must match one current candidate,
 and no match fails with `PromptDeviceNotFoundError` before any protocol command
 is sent.
 
+The order of the candidates isn't stable. Chromium reports every candidate
+before it answers `select()` or `cancel()`, so `prompt.devices` is complete
+after either of them resolves.
+
+## Chooser filters and advertised data
+
+On the pinned browser, Chromium applies the filters of `requestDevice()` to
+emulated peripherals. A
+[contract test](../packages/playwright/e2e/chooser-filters.spec.ts) covers
+`name`, `namePrefix`, `services`, `manufacturerData` with `dataPrefix` and
+`mask`, `exclusionFilters`, `acceptAllDevices` and `optionalServices`. It also
+shows which services the application can use after the choice:
+
+- `getPrimaryService()` rejects with `SecurityError` for a service that is
+  neither in a filter nor in `optionalServices`.
+- It rejects with `NotFoundError` for a service that the application may use but
+  the device doesn't have.
+
+When a chooser opens, the filters see the name, the manufacturer data and the
+service UUIDs of the peripheral definition. A filter test therefore doesn't need
+`peripheral.advertise()`, but the peripheral needs at least one service. Without
+services, `createPeripheral()` doesn't announce it to Chromium, and no chooser
+lists it, whatever the filter. For such a peripheral, use
+`createPreconnectedPeripheral()`.
+
+An advertisement changes what the filters see only while Chromium scans: while a
+chooser is open, or while the application uses
+[`watchAdvertisements()`](#known-devices-and-advertisement-watching). Later
+choosers then see the changed data too:
+
+- **Manufacturer data:** the advertised data replaces the data of the definition.
+- **Service UUIDs:** the advertised UUIDs are added to those of the definition.
+- **Name:** the peripheral loses its name, even if the advertisement defines one.
+  Chromium
+  [doesn't pass the advertised name on](https://github.com/chromium/chromium/blob/160.0.8195.19/content/browser/devtools/protocol/bluetooth_emulation_handler.cc).
+  After that, `name` and `namePrefix` don't match the peripheral. If the user
+  chooses it for the first time then, `BluetoothDevice.name` is `null`.
+
+A disconnected peripheral needs an advertisement to appear in a new chooser, so
+it can't return to a chooser that filters only by name. To test such an
+application, reconnect with the `BluetoothDevice` that it already has; see
+[scripted disconnection](#scripted-disconnection-and-reconnection).
+
 ## Discovery response completion
 
 The `discoveryResponse: true` capability means GattLab can observe a discovery

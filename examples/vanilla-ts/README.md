@@ -79,7 +79,7 @@ leftover server before removing the temporary project.
 
 The probe runs, with one worker:
 
-1. the nineteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
+1. the twenty scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
 2. scenario 14 in `tests/vanilla-known-device.spec.ts` three times in a row, in
    the `known-device` project, which adds an experimental Chromium switch (see
@@ -108,6 +108,13 @@ Navigation establishes the secure origin before the first lab operation.
 needed. Arm the chooser before clicking and select the peripheral handle, not
 its name. The browser application performs the actual GATT work. The fixture
 awaits disposal after the test, as specified by [fixture lifecycle](../../docs/api.md#fixture-and-adapter).
+
+## Offer only matching devices
+
+The application's chooser filters by its own service. Scenario 21 adds a second
+peripheral that has only a battery service. The chooser offers the first
+peripheral alone, and the second one's journal stays empty; see the
+[chooser recipe](../../docs/recipes.md#test-which-devices-the-chooser-offers).
 
 ## Reconnect after a scripted disconnect
 
