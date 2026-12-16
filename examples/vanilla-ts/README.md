@@ -79,7 +79,7 @@ leftover server before removing the temporary project.
 
 The probe runs, with one worker:
 
-1. the eighteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
+1. the nineteen scenarios in `tests/vanilla-app.spec.ts` three times in a row
    (`--repeat-each=3`);
 2. scenario 14 in `tests/vanilla-known-device.spec.ts` three times in a row, in
    the `known-device` project, which adds an experimental Chromium switch (see
@@ -240,6 +240,18 @@ Scenario 19 chooses the same device twice before the drop. Both choices return
 the same `BluetoothDevice`, so the application adds one shared listener instead
 of a new one each time. Otherwise the second listener would replace
 `waiting-to-reconnect` with `disconnected`.
+
+## Read a value that needs pairing
+
+“Read protected value” reads the firmware revision, which stands for a value
+that the device refuses to send until it is paired. After a failure that leaves
+the connection open, the status is `check-pairing`. The next click reads again on
+the same connection.
+
+The application doesn't check the name of the exception, because the name
+depends on the platform. Scenario 20 refuses the first read with
+`insufficient-authentication` and lets the second one succeed; see the
+[pairing recipe](../../docs/recipes.md#test-pairing-required-errors).
 
 ## Notification boundary
 

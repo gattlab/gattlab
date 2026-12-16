@@ -173,3 +173,71 @@ If you don't need to check what the application shows during an attempt, replace
 the holds with `connection.queueError()`. Scenario 18 fails all three attempts
 this way. It then moves the clock by another minute and asserts that the
 application still shows the error and that the journal has no fourth attempt.
+
+## Test "pairing required" errors
+
+Some devices refuse a read or a write until the user pairs them. To test what
+your application shows then, script the refusal and let a second try succeed.
+The ATT names for a refusal are `insufficient-authentication`,
+`insufficient-authorization`, `insufficient-encryption` and
+`insufficient-encryption-key-size`.
+
+1. Queue a hold for the protected operation, then trigger it and await
+   `waitForRequest()`. Assert what the application shows while it waits. With a
+   real device, this can take as long as the user needs to pair: Chromium
+   [pairs during the read or write](https://github.com/chromium/chromium/blob/160.0.8195.19/content/browser/bluetooth/README.md#secure-characteristics)
+   that needs it.
+2. Call `releaseError()` with one of the names, and assert that the application
+   asks the user to pair the device.
+3. Trigger the operation again. It succeeds, because an operation without a
+   queued response does. The connection is still open, so the test needs no
+   second chooser.
+4. Assert that `operations()` lists the refusal and the success, and that the
+   peripheral's journal has only one connection.
+
+Scenario 20 of the
+[Vanilla sample](../examples/vanilla-ts/README.md#read-a-value-that-needs-pairing)
+refuses the first read of the firmware revision:
+
+```ts
+const firmware = peripheral.characteristic(
+  serviceUuid,
+  firmwareCharacteristicUuid,
+);
+const read = page.getByRole('button', { name: 'Read protected value' });
+const status = page.getByTestId('status');
+
+const refused = firmware.reads.queueHold();
+const promptPromise = bluetooth.waitForDevicePrompt();
+await read.click();
+await (await promptPromise).select(peripheral);
+await refused.waitForRequest();
+await expect(status).toHaveText('reading-protected');
+await refused.releaseError('insufficient-authentication');
+await expect(status).toHaveText('check-pairing');
+
+await read.click();
+await expect(status).toHaveText('protected-read');
+await expect(page.getByTestId('firmware')).toHaveText('1.0.0');
+expect(firmware.operations().map(({ response }) => response.result)).toEqual([
+  'error',
+  'success',
+]);
+```
+
+### What this test can't show
+
+GattLab doesn't emulate pairing or bonding. No pairing dialog opens, and the
+second try succeeds only because the test doesn't script another error.
+
+The name of the exception is also different from what a real device can cause.
+In a GattLab test, the application gets `NotSupportedError` for every ATT error.
+With a real device, it can get `SecurityError` or `NetworkError` for a refusal;
+see [error names](protocol-limitations.md#error-names-and-what-the-application-sees).
+Code that asks for pairing only after those two never runs in a GattLab test.
+You have two options:
+
+- Don't check the name. The sample asks the user to check the pairing after every
+  failure that leaves `device.gatt.connected` true.
+- Move the check into a function, and test it without a browser, for example
+  with `new DOMException('', 'SecurityError')`.

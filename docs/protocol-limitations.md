@@ -17,12 +17,28 @@ protocol codes.
 
 The mapping is one-way. The application only sees the `DOMException` that Web
 Bluetooth exposes, and that exception does not carry the ATT or HCI code. On
-the pinned browser, scripted `read-not-permitted` and `unlikely-error`
-characteristic read responses both reach the application as a generic
-`NotSupportedError`, and a `read-not-permitted` descriptor read does the same.
-Every HCI name rejects `gatt.connect()` with `NetworkError`; a
-[contract test](../packages/playwright/e2e/connection-errors.spec.ts) covers
-each name.
+the pinned browser:
+
+- Every ATT name rejects a characteristic read, a write with response, a
+  subscription, and a descriptor read or write with the same generic
+  `NotSupportedError`. The connection stays open. A
+  [contract test](../packages/playwright/e2e/attribute-errors.spec.ts) covers
+  each name.
+- A write without response can resolve in spite of a scripted error; see
+  [characteristic writes](#characteristic-writes-and-subscriptions).
+- Every HCI name rejects `gatt.connect()` with `NetworkError`. A
+  [contract test](../packages/playwright/e2e/connection-errors.spec.ts) covers
+  each name.
+
+A real device can cause a different exception for the same ATT error. Chromium's
+emulation [turns every ATT error into one failure](https://github.com/chromium/chromium/blob/160.0.8195.19/device/bluetooth/emulation/fake_remote_gatt_characteristic.cc),
+but its platform backends can tell some errors apart. Chromium then
+[reports](https://github.com/chromium/chromium/blob/160.0.8195.19/third_party/blink/renderer/modules/bluetooth/bluetooth_error.cc)
+`SecurityError` for an operation that isn't authorized and `NetworkError` for a
+device that isn't paired. GattLab can't produce these two for an ATT error, so
+application code that handles only those names doesn't run in a GattLab test. The
+[pairing recipe](recipes.md#test-pairing-required-errors) shows what you can
+test.
 
 Assert the outcome your application shows, and read the exact scripted error
 from the handle's operation journal. A timeline entry records what GattLab

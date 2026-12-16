@@ -1,6 +1,10 @@
 import { bytes, expect, test } from '@gattlab/playwright';
 
-import { writePayload } from '../app/dist/bluetooth-profile.js';
+import {
+  firmwareCharacteristicUuid,
+  serviceUuid,
+  writePayload,
+} from '../app/dist/bluetooth-profile.js';
 import {
   createProbePeripheral,
   createSecondProbePeripheral,
@@ -690,5 +694,53 @@ test.describe.serial('Vanilla JavaScript application', () => {
 
     await page.clock.fastForward(1_000);
     await expect(status).toHaveText('connected');
+  });
+
+  test('20: asks to check the pairing after a refused read, then reads on the second try', async ({
+    bluetooth,
+    page,
+  }) => {
+    await page.goto(application.url);
+    const { peripheral } = await createProbePeripheral(bluetooth);
+    const firmware = peripheral.characteristic(
+      serviceUuid,
+      firmwareCharacteristicUuid,
+    );
+    const read = page.getByRole('button', { name: 'Read protected value' });
+    const status = page.getByTestId('status');
+    const value = page.getByTestId('firmware');
+
+    const refused = firmware.reads.queueHold();
+    const promptPromise = bluetooth.waitForDevicePrompt();
+    await read.click();
+    await (await promptPromise).select(peripheral);
+    await refused.waitForRequest();
+    await expect(status).toHaveText('reading-protected');
+    await refused.releaseError('insufficient-authentication');
+    await expect(status).toHaveText('check-pairing');
+    await expect(value).toHaveText('--');
+
+    await read.click();
+    await expect(status).toHaveText('protected-read');
+    await expect(value).toHaveText('1.0.0');
+    expect(firmware.operations()).toEqual([
+      expect.objectContaining({
+        response: {
+          type: 'read',
+          result: 'error',
+          error: 'insufficient-authentication',
+        },
+        responseSource: 'held',
+      }),
+      expect.objectContaining({
+        response: expect.objectContaining({ result: 'success' }),
+        responseSource: 'default',
+      }),
+    ]);
+    expect(
+      peripheral
+        .operations()
+        .filter(({ request }) => request.type === 'connection'),
+    ).toHaveLength(1);
   });
 });
