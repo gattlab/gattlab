@@ -5,7 +5,7 @@
 | Area                                 | Supported                                  | Tested                                                                            |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------- |
 | Playwright                           | Peer range `>=1.65.0 <2.0.0`               | 1.66.0 only; other versions in the range run as `unverified`                      |
-| Node.js                              | 22 or newer (`engines`)                    | 26.11.1 in CI; the quick start also passed in a manual run on 22.23.5 and 24.22.3 |
+| Node.js                              | 22 or newer (`engines`)                    | 26.15.1 in CI; the quick start also passed in a manual run on 22.23.5 and 24.22.3 |
 | Browser                              | Chromium through the native CDP backend    | Bundled headless Chromium 160.0.8195.19, CDP 1.3                                  |
 | Operating system                     | Linux (with a launch flag) and macOS arm64 | Ubuntu 24.04 in CI; macOS is not run in CI                                        |
 | Headed mode, channels, custom builds | Not validated                              | No Chrome or Edge channel or headed-mode coverage                                 |
@@ -103,8 +103,8 @@ describes the checks.
 
 | Component           | Version       | Notes                                                                               |
 | ------------------- | ------------- | ----------------------------------------------------------------------------------- |
-| Node.js             | 26.11.1       | Enforced through `.node-version`, `engines` and `.npmrc`                            |
-| pnpm                | 12.11.2       | Produces the lockfile                                                               |
+| Node.js             | 26.15.1       | Enforced through `.node-version`, `engines` and `.npmrc`                            |
+| pnpm                | 12.30.1       | Produces the lockfile                                                               |
 | TypeScript          | 6.0.3         | Consumer declarations also checked with 5.9.3                                       |
 | `@types/node`       | 26.6.6        |                                                                                     |
 | Playwright          | 1.66.0        | Browser revision 1259                                                               |
@@ -123,7 +123,7 @@ requests.
 ## References
 
 - Node release status: <https://nodejs.org/en/about/previous-releases>
-- Node 26.11.1 release: <https://nodejs.org/en/blog/release/v26.11.1>
+- Node 26.15.1 release: <https://nodejs.org/en/blog/release/v26.15.1>
 - pnpm 12 release notes: <https://github.com/pnpm/pnpm/releases/tag/v12.0.0>
 - TypeScript 7.0 release and API transition:
   <https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/>

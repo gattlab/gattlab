@@ -17,7 +17,7 @@ the [document-destruction limitation](../../docs/protocol-limitations.md#documen
 
 ## Run locally
 
-Use the repository's Node 26.11.1/pnpm 12.11.2 and install .NET SDK **10.0.401**.
+Use the repository's Node 26.15.1/pnpm 12.30.1 and install .NET SDK **10.0.401**.
 The sample-local `global.json` disables roll-forward; the target/framework is
 `net10.0`/**10.0.16**, with NuGet dependencies committed in `packages.lock.json`.
 Run from the repository root:

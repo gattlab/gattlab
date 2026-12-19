@@ -18,7 +18,7 @@ is separate from the scripted reconnect journey shown below.
 
 ## Prerequisites
 
-Use Node.js **26.11.1**, pnpm **12.11.2**, and the pinned Playwright **1.66.0**
+Use Node.js **26.15.1**, pnpm **12.30.1**, and the pinned Playwright **1.66.0**
 with its bundled Chromium **160.0.8195.19**. Tests run headless, without BLE
 hardware. On Linux, Chromium needs `--enable-features=WebBluetooth`; the test
 config supplies this launch argument. Web Bluetooth requires HTTPS or localhost
