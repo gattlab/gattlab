@@ -8,7 +8,7 @@ by its tests, through installed package tarballs.
 
 ## Build and run
 
-Use the repository's Node **26.11.1**, pnpm **12.11.2**, TypeScript **6.0.3**,
+Use the repository's Node **26.15.1**, pnpm **12.30.1**, TypeScript **6.0.3**,
 Vite **8.3.8** and Playwright **1.66.0**. React/React DOM are pinned to 19.3.1,
 their type packages to 19.3.0, and the Vite React plugin to 6.3.0. Vite 8.3.8
 includes the fix for a high-severity advisory

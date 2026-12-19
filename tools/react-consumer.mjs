@@ -40,7 +40,7 @@ export async function prepareReactConsumer({
   const { packageManager } = JSON.parse(
     await readFile(resolve(repositoryRoot, 'package.json'), 'utf8'),
   );
-  assert.equal(packageManager, 'pnpm@12.11.2');
+  assert.equal(packageManager, 'pnpm@12.30.1');
   await writeFile(
     resolve(consumerRoot, 'package.json'),
     `${JSON.stringify(
@@ -93,7 +93,7 @@ export async function prepareReactConsumer({
       ['--version'],
       consumerRoot,
     ),
-    '12.11.2',
+    '12.30.1',
   );
   runChecked(
     'React consumer install',

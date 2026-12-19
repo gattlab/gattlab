@@ -5,7 +5,7 @@ reads a battery level over Web Bluetooth, and a Playwright test that drives it
 with a virtual peripheral. No Bluetooth hardware is needed.
 
 GattLab is validated with Playwright 1.66.0 and its bundled headless Chromium
-160.0.8195.19 on Node.js 26.11.1. The published 0.1.0-beta.3, which this guide
+160.0.8195.19 on Node.js 26.15.1. The published 0.1.0-beta.3, which this guide
 installs, validates Playwright 1.65.1 with Chromium 159.0.8154.6, so the guide
 pins that version. The packages require Node.js 22 or newer. See
 [compatibility](compatibility.md) for other versions and platforms.

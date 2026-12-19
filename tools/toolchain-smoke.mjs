@@ -6,8 +6,8 @@ import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
 const expected = {
-  node: 'v26.11.1',
-  pnpm: '12.11.2',
+  node: 'v26.15.1',
+  pnpm: '12.30.1',
   typescript: '6.0.3',
   playwright: '1.66.0',
   devtoolsProtocol: '0.0.1756183',

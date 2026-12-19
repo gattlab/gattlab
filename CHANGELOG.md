@@ -8,6 +8,8 @@
   [compatibility](docs/compatibility.md).
 - `@gattlab/cdp` depends on `devtools-protocol` 0.0.1756183 instead of
   0.0.1674729.
+- Validated Node.js version moved from 26.11.1 to 26.15.1. The packages still
+  support Node.js 22 or newer.
 
 ## 0.1.0-beta.3 — 2026-12-07
 

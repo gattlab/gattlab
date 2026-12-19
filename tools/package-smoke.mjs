@@ -283,7 +283,7 @@ async function writeConsumerProject(consumerRoot, tarballs) {
   const { packageManager } = JSON.parse(
     await readFile(resolve(repositoryRoot, 'package.json'), 'utf8'),
   );
-  assert.equal(packageManager, 'pnpm@12.11.2');
+  assert.equal(packageManager, 'pnpm@12.30.1');
   const dependencies = {
     ...gattLabTarballDependencies(tarballs),
     '@playwright/test': '1.66.0',
