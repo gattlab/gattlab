@@ -37,6 +37,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Chromium needs only Ubuntu packages. An outage of this unused source
+      # would otherwise fail the apt-get update that Playwright runs.
+      - name: Remove the unused Microsoft apt source
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+
       - name: Install pinned Chromium and Linux dependencies
         run: pnpm exec playwright install --with-deps chromium
 
@@ -80,6 +85,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Chromium needs only Ubuntu packages. An outage of this unused source
+      # would otherwise fail the apt-get update that Playwright runs.
+      - name: Remove the unused Microsoft apt source
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
 
       - name: Install pinned Chromium and Linux dependencies
         run: pnpm exec playwright install --with-deps chromium
